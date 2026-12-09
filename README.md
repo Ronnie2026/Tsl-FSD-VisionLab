@@ -123,7 +123,7 @@ flowchart LR
     CAM --> ORB
     SEN --> FSM
     ORB --> FSM
-    PCS -->|"扫码下载 / 局域网发现 / ADB直推"| REC
+    PCS -->|"扫码下载 / 局域网发现 / 导出JSON"| REC
     HUB -->|"prelabels.json"| PCS
     HUB -->|"prelabels.json"| REC
     REC -->|"抽帧建库 (多来向独立包)"| ORB
@@ -225,7 +225,7 @@ flowchart LR
    ```
 2. 电脑浏览器打开终端打印的局域网地址（例如 `http://10.1.73.160:8765`）：
    - 导入视频或已有预标注 JSON，用快捷键 **`A`**(左转) / **`D`**(右转) / **`W`**(直行) / **`S`**(不提示) / **`Space`**(播放暂停) 快速打标；
-   - 点击 **「发布到局域网供手机扫码」**，页面右侧自动生成离线二维码（或接 USB 线点「通过 USB/ADB 直推手机」）。
+   - 点击 **「发布到局域网供手机扫码」**，页面右侧自动生成离线二维码（或点「导出本地 JSON」下载存盘）。
 3. **手机端导入（App「标注」页）**：
    - 确保手机与电脑连接同一 Wi-Fi，点击 **`扫码导入 (PC)`** → **`扫 PC 二维码`**（或 **`自动发现局域网 PC`**），App 会自动校验是否同一局域网并下载导入候选列表；若使用文件传输也可点 **`文件导入`** 选取 `.json`。
 
@@ -260,7 +260,7 @@ python3 tools/dataset_hub/auto_prelabel.py \
 | :--- | :--- | :--- |
 | **[`android-app/`](android-app/app/build.gradle.kts)** | **Android 车用主客户端**（后视镜录制、多来向标注、OpenCV ORB 实时识别、Wi-Fi/BLE 信标扫描、语音/HUD 提示、HTTP/WS/ESP32 外部网关、扫码同步与 7 套 JVM 单元测试） | Kotlin + Jetpack Compose + CameraX + OpenCV 4.9 + ZXing |
 | **[`vision-core/`](vision-core/CMakeLists.txt)** | **跨平台 C++17 视觉导航内核**（封装地理围栏、正反来向序列状态机与地库失锁继承规则，独立于 Android UI，含 CTest 单元测试，供桌面评测与未来 NDK/Linux/边缘板复用） | C++17 + CMake + CTest |
-| **[`tools/pc_studio/`](tools/pc_studio/server.py)** | **独立 PC 端视频标注与局域网同步工作台**（浏览器大屏播放视频、快捷键打标、生成离线二维码、UDP 局域网广播发现、HTTP 拉取与 ADB 直推） | 纯 Python 3 标准库 + HTML/JS |
+| **[`tools/pc_studio/`](tools/pc_studio/server.py)** | **独立 PC 端视频标注与局域网同步工作台**（浏览器大屏播放视频、快捷键打标、生成离线二维码、UDP 局域网广播发现与 HTTP 扫码下载） | 纯 Python 3 标准库 + HTML/JS |
 | **[`tools/dataset_hub/`](tools/dataset_hub/README.md)** | **开源道路数据集导入与自动预标注工具链**（支持将 YOLO/COCO 标注转为 App JSON，或用 YOLO11n 对录屏视频自动抽帧预打标） | Python 3 + Ultralytics YOLO11n（可选） |
 | **[`datasets/`](datasets/catalog/coco_road_classes.json)** | **类别映射词典与示例数据**（`catalog/` 存放 COCO 80 类及 TT100K 中国交通标志映射；`samples/` 存放示例 YOLO 数据集与可直接导入手机的 `tsl_road_prelabels.json`） | JSON + YOLO 标注格式 |
 | **[`protocol/`](protocol/command-schema.json)** | **跨端标准化通信协议规范**（定义 HTTP/WS/MQTT 标准指令 JSON Schema，含 `L/R/S/C/N` 短码，以及 Phase 2 ESP32-CAN 13 字节二进制帧与安全锁） | JSON Schema + Markdown 协议规范 |

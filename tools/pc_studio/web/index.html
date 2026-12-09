@@ -79,7 +79,6 @@
       <h2>2. 候选列表与写入手机 App</h2>
       <div class="row">
         <button class="primary" id="publishBtn">发布到局域网供手机扫码</button>
-        <button class="warn" id="adbBtn">通过 USB/ADB 直推手机</button>
         <button id="downloadBtn">导出本地 JSON</button>
         <button class="danger" id="clearBtn">清空</button>
       </div>
@@ -214,15 +213,6 @@
         ? `已发布 ${res.count} 条标注到局域网！请用手机 App 扫码或自动发现拉取。`
         : `发布失败: ${res.error}`;
       refreshInfo();
-    };
-
-    el('adbBtn').onclick = async () => {
-      await el('publishBtn').onclick();
-      const resp = await fetch('/api/adb-push', { method: 'POST' });
-      const res = await resp.json();
-      el('statusMsg').textContent = res.ok
-        ? `已通过 USB/ADB 推送到手机 ${res.remote_path}`
-        : `ADB 推送失败: ${res.error}`;
     };
 
     el('downloadBtn').onclick = () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tsl-FSD-VisionLab PC 端标注工作台 + 局域网自动发现 + 手机扫码拉取/ADB 推送服务。"""
+"""Tsl-FSD-VisionLab PC 端标注工作台 + 局域网自动发现 + 手机扫码拉取服务。"""
 
 import argparse
 import json
@@ -218,33 +218,6 @@ def make_handler(http_port: int):
                     })
                 except Exception as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
-                return
-
-            if parsed.path == "/api/adb-push":
-                target = PUBLISHED_FILE if PUBLISHED_FILE.exists() else FALLBACK_SAMPLE
-                if not target.exists():
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "尚无已发布的标注文件"})
-                    return
-                try:
-                    proc = subprocess.run(
-                        ["adb", "push", str(target), "/sdcard/Download/tsl_pc_prelabels.json"],
-                        capture_output=True,
-                        text=True,
-                        timeout=15,
-                    )
-                    if proc.returncode == 0:
-                        self._send_json(HTTPStatus.OK, {
-                            "ok": True,
-                            "remote_path": "/sdcard/Download/tsl_pc_prelabels.json",
-                            "output": proc.stdout.strip(),
-                        })
-                    else:
-                        self._send_json(HTTPStatus.BAD_REQUEST, {
-                            "ok": False,
-                            "error": (proc.stderr or proc.stdout).strip() or "adb push 失败",
-                        })
-                except Exception as exc:
-                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
