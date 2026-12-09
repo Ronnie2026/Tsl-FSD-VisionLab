@@ -3,6 +3,7 @@ package com.tsl.fsd.visionlab.gateway
 import android.content.Context
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.DispatchLogEntry
 import com.tsl.fsd.visionlab.model.GatewayConfig
@@ -79,14 +80,17 @@ class CommandDispatcher(context: Context) {
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _wsState.value = "已连接"
+                AppLogManager.i("CommandDispatcher", "WebSocket 已连接: $url")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 _wsState.value = "失败: ${t.message ?: "未知错误"}"
+                AppLogManager.e("CommandDispatcher", "WebSocket 连接失败: $url", t)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 _wsState.value = "已关闭 ($code)"
+                AppLogManager.i("CommandDispatcher", "WebSocket 已关闭 ($code): $reason")
             }
         })
     }
@@ -246,6 +250,7 @@ class CommandDispatcher(context: Context) {
                         )
                     }
                 }.onFailure { err ->
+                    AppLogManager.e("CommandDispatcher", "Webhook 请求失败 ($url)", err)
                     appendLog(
                         seq,
                         System.currentTimeMillis(),

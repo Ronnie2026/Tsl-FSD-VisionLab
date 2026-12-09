@@ -1,37 +1,48 @@
 package com.tsl.fsd.visionlab.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoState
+import java.io.File
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
@@ -53,6 +64,8 @@ fun GatewayScreen(container: AppContainer) {
 
     var expandActivationDetails by remember { mutableStateOf(false) }
     var expandExternalDetails by remember { mutableStateOf(false) }
+    var showLogDialog by remember { mutableStateOf(false) }
+    val crashCount = remember(showLogDialog) { AppLogManager.crashLogCount() }
 
     val allActivationEnabled = cfg.gpsFenceActivationVoiceEnabled &&
         cfg.garageInheritActivationVoiceEnabled &&
@@ -275,14 +288,14 @@ fun GatewayScreen(container: AppContainer) {
             }
         }
 
-        // 3. 安全规则自检
+        // 3. 安全规则自检与运行日志
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
             border = BorderStroke(1.dp, BorderLine),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("3. 核心状态机自检", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("3. 核心状态机自检与运行日志", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Button(onClick = { container.runSelfCheck() }, modifier = Modifier.fillMaxWidth()) {
                     Text("运行 TC-01 ~ TC-06 安全规则自检")
                 }
@@ -297,9 +310,141 @@ fun GatewayScreen(container: AppContainer) {
                         )
                     }
                 }
+                OutlinedButton(
+                    onClick = { showLogDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (crashCount > 0) {
+                        ButtonDefaults.outlinedButtonColors(contentColor = WarnAmber)
+                    } else {
+                        ButtonDefaults.outlinedButtonColors()
+                    }
+                ) {
+                    Text(
+                        if (crashCount > 0) {
+                            "查看 / 导出运行与崩溃日志（发现 $crashCount 条崩溃）"
+                        } else {
+                            "查看 / 导出运行与崩溃日志"
+                        }
+                    )
+                }
             }
         }
     }
+
+    if (showLogDialog) {
+        LogViewerDialog(onDismiss = { showLogDialog = false })
+    }
+}
+
+@Composable
+private fun LogViewerDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val logFiles = remember(refreshTick) { AppLogManager.listLogFiles() }
+    var selectedFileName by remember(logFiles) {
+        mutableStateOf(logFiles.firstOrNull()?.name ?: "")
+    }
+    val selectedFile: File? = remember(logFiles, selectedFileName) {
+        logFiles.firstOrNull { it.name == selectedFileName } ?: logFiles.firstOrNull()
+    }
+    val logContent = remember(selectedFile, refreshTick) {
+        selectedFile?.let { AppLogManager.readTail(it, maxLines = 300) } ?: "暂无运行或崩溃日志文件"
+    }
+    var exportStatus by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("运行与崩溃日志", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (logFiles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        logFiles.forEach { file ->
+                            val isCrash = file.name.startsWith("crash_")
+                            val selected = selectedFile?.name == file.name
+                            val label = if (isCrash) {
+                                "崩溃 ${file.name.removePrefix("crash_").removeSuffix(".log")}"
+                            } else {
+                                file.name
+                            }
+                            if (selected) {
+                                Button(onClick = { selectedFileName = file.name }) {
+                                    Text(label, fontSize = 11.sp)
+                                }
+                            } else {
+                                OutlinedButton(onClick = { selectedFileName = file.name }) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        color = if (isCrash) DangerRed else TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (exportStatus.isNotEmpty()) {
+                    Text(exportStatus, color = AccentCyan, fontSize = 11.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = logContent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    enabled = selectedFile != null,
+                    onClick = {
+                        val target = selectedFile ?: return@TextButton
+                        AppLogManager.exportToDownloads(context, target).onSuccess { path ->
+                            exportStatus = "已导出：$path"
+                            Toast.makeText(context, "已导出至 $path", Toast.LENGTH_LONG).show()
+                        }.onFailure { err ->
+                            exportStatus = "导出失败：${err.message}"
+                            Toast.makeText(context, "导出失败：${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("导出到「下载」")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("关闭")
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = { refreshTick++ }) {
+                    Text("刷新")
+                }
+                TextButton(onClick = {
+                    AppLogManager.clearAllLogs()
+                    exportStatus = "历史日志已清空"
+                    refreshTick++
+                }) {
+                    Text("清空", color = DangerRed)
+                }
+            }
+        }
+    )
 }
 
 @Composable

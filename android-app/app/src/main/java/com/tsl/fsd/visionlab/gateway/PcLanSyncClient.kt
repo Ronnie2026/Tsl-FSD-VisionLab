@@ -1,6 +1,7 @@
 package com.tsl.fsd.visionlab.gateway
 
 import kotlinx.coroutines.Dispatchers
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -215,6 +216,7 @@ object PcLanSyncClient {
                 )
             }
         }.getOrElse { err ->
+            AppLogManager.w("PcLanSyncClient", "PC 局域网检测失败 (${target.baseUrl}): ${err.message}", err)
             LanCheckResult(
                 reachable = false,
                 sameLan = sameLan,
@@ -241,6 +243,10 @@ object PcLanSyncClient {
                 }
                 resp.body?.string() ?: error("空响应")
             }
+        }.onSuccess {
+            AppLogManager.i("PcLanSyncClient", "从 PC 端拉取预标注成功: $labelsUrl (${it.length} chars)")
+        }.onFailure { err ->
+            AppLogManager.e("PcLanSyncClient", "从 PC 端拉取预标注失败: $labelsUrl", err)
         }
     }
 }

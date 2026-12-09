@@ -11,6 +11,7 @@ import com.tsl.fsd.visionlab.engine.SelfCheckResult
 import com.tsl.fsd.visionlab.engine.VisionStateMachine
 import com.tsl.fsd.visionlab.engine.VisualMatchInput
 import com.tsl.fsd.visionlab.gateway.CommandDispatcher
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GatewayConfig
 import com.tsl.fsd.visionlab.model.GeoFence
@@ -239,6 +240,12 @@ class AppContainer(context: Context) {
                 _scenes.value = routePackStore.loadAllScenes()
                 _lastMatchedPackLabel.value = pack.displayName
                 _lastOrbStats.value = "已发布 ${pack.displayName}: ${pack.keyframes.size} 关键帧 / ${pack.totalKeypoints()} ORB特征点"
+                AppLogManager.i(
+                    "AppContainer",
+                    "ORB 路线包发布成功: ${pack.displayName}, 关键帧=${pack.keyframes.size}, 特征点=${pack.totalKeypoints()}"
+                )
+            }.onFailure { err ->
+                AppLogManager.e("AppContainer", "ORB 路线包发布失败", err)
             }
             withContext(Dispatchers.Main) {
                 onComplete(result)
@@ -250,6 +257,7 @@ class AppContainer(context: Context) {
         val dir = recorder.startSession(_selectedRouteId.value, _selectedLens.value)
         _activeSessionDir.value = dir
         _isRecording.value = true
+        AppLogManager.i("AppContainer", "开始录制采集会话: scene=${_selectedRouteId.value}, dir=${dir.name}")
         return dir
     }
 
@@ -258,6 +266,7 @@ class AppContainer(context: Context) {
         _isRecording.value = false
         _activeSessionDir.value = null
         refreshSessions()
+        AppLogManager.i("AppContainer", "停止录制采集会话")
     }
 
     fun refreshSessions() {
@@ -427,6 +436,7 @@ class AppContainer(context: Context) {
             prevGeo != GeoState.IN_FENCE &&
                 newOut.geoState == GeoState.IN_FENCE &&
                 !_indoorVisualTestMode.value -> {
+                AppLogManager.i("AppContainer", "激活切换: GPS_FENCE -> ${newOut.routeId}")
                 if (cfg.gpsFenceActivationVoiceEnabled) {
                     lastActivationVoiceAtMs = nowMs
                     dispatcher.speakActivationNotice("GPS_FENCE", "已进入视觉导航区域，开始识别")
@@ -434,6 +444,7 @@ class AppContainer(context: Context) {
             }
             prevGeo != GeoState.GARAGE_INHERITED &&
                 newOut.geoState == GeoState.GARAGE_INHERITED -> {
+                AppLogManager.i("AppContainer", "激活切换: GARAGE_INHERIT -> ${newOut.routeId}")
                 if (cfg.garageInheritActivationVoiceEnabled) {
                     lastActivationVoiceAtMs = nowMs
                     dispatcher.speakActivationNotice("GARAGE_INHERIT", "已进入地库，切换视觉续接")
@@ -441,6 +452,7 @@ class AppContainer(context: Context) {
             }
             prevGeo != GeoState.INDOOR_BEACON_FENCE &&
                 newOut.geoState == GeoState.INDOOR_BEACON_FENCE -> {
+                AppLogManager.i("AppContainer", "激活切换: INDOOR_BEACON -> ${newOut.routeId}")
                 if (cfg.indoorBeaconActivationVoiceEnabled) {
                     lastActivationVoiceAtMs = nowMs
                     dispatcher.speakActivationNotice("INDOOR_BEACON", "已通过室内信标激活视觉导航")
@@ -448,6 +460,7 @@ class AppContainer(context: Context) {
             }
             routeKey != null && routeKey != lastVisualLockedRouteKey -> {
                 lastVisualLockedRouteKey = routeKey
+                AppLogManager.i("AppContainer", "视觉锁定场景: ${newOut.routeId} (${newOut.approach})")
                 if (cfg.visualActivationVoiceEnabled) {
                     lastActivationVoiceAtMs = nowMs
                     dispatcher.speakActivationNotice("VISUAL_LOCK", "已视觉锁定场景，${newOut.approach}")
@@ -563,7 +576,10 @@ class AppContainer(context: Context) {
         val imported = LabelEntry.parseFromJsonString(jsonText)
         require(imported.isNotEmpty()) { "导入文件中没有可用的标注记录" }
         _candidateLabels.value = _candidateLabels.value + imported
+        AppLogManager.i("AppContainer", "成功导入 JSON 标注 ${imported.size} 条")
         imported.size
+    }.onFailure { err ->
+        AppLogManager.e("AppContainer", "导入 JSON 标注失败", err)
     }
 
     fun exportCandidateLabels(targetSessionDirPath: String?): File? {

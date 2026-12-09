@@ -1,7 +1,7 @@
 package com.tsl.fsd.visionlab.engine
 
 import android.graphics.Bitmap
-import android.util.Log
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
@@ -72,7 +72,7 @@ class OrbFeatureEngine {
         if (isReady) return true
         val ok = runCatching { OpenCVLoader.initLocal() }.getOrDefault(false)
         isReady = ok
-        runCatching { Log.i(TAG, "OpenCV 4.9 ORB initialized: $ok") }
+        AppLogManager.i(TAG, "OpenCV 4.9 ORB initialized: $ok")
         return ok
     }
 
@@ -137,7 +137,7 @@ class OrbFeatureEngine {
                 leadTimeMs = leadTimeMs
             )
         } catch (t: Throwable) {
-            runCatching { Log.e(TAG, "extractFromBitmap failed", t) }
+            AppLogManager.e(TAG, "extractFromBitmap failed", t)
             null
         } finally {
             rgba.release()
@@ -278,7 +278,7 @@ class OrbFeatureEngine {
                 latencyMs = totalMs
             )
         } catch (t: Throwable) {
-            runCatching { Log.e(TAG, "matchAcrossPacks failed", t) }
+            AppLogManager.e(TAG, "matchAcrossPacks failed", t)
             val ms = (System.nanoTime() - t0) / 1_000_000.0
             MultiPackMatchResult(0, null, null, null, 0, false, ms)
         } finally {
