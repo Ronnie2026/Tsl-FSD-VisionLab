@@ -256,7 +256,7 @@ data class GatewayConfig(
     val visionBackendMode: VisionBackendMode = VisionBackendMode.HYBRID_AUTO,
     val adaptiveLowLightEnabled: Boolean = true,
     val nnapiEnabled: Boolean = true,
-    val yoloAssistEnabled: Boolean = false
+    val yoloAssistEnabled: Boolean = true
 )
 
 data class DispatchLogEntry(

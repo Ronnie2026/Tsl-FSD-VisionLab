@@ -747,34 +747,36 @@ fun GatewayScreen(container: AppContainer) {
 
                 val xfeatReady = onnxStatuses[OnnxModelKind.XFEAT_LOCAL]?.loaded == true
                 val vprReady = onnxStatuses[OnnxModelKind.VPR_GLOBAL]?.loaded == true
+                val yoloReady = onnxStatuses[OnnxModelKind.YOLO_LANDMARK]?.loaded == true
                 Text(
-                    text = "内置融合引擎：XFeat(64D) ${if (xfeatReady) "已就绪" else "未就绪"} · VPR(256D) ${if (vprReady) "已就绪" else "未就绪"}",
+                    text = "内置模型：XFeat(64D) ${if (xfeatReady) "✓" else "✗"} · VPR(256D) ${if (vprReady) "✓" else "✗"} · YOLO(COCO) ${if (yoloReady) "✓" else "✗"}",
                     color = if (xfeatReady && vprReady) AccentCyan else TextSecondary,
                     fontSize = 12.sp
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("YOLO 地标辅助检测（默认开启，可关闭）", color = TextPrimary, fontSize = 13.sp)
+                        Text("行车 HUD 实时显示 COCO 目标反馈（不主导转向决策）", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.yoloAssistEnabled,
+                        onCheckedChange = { container.setYoloAssistEnabled(it) }
+                    )
+                }
+
                 Text(
-                    text = if (expandAdvancedDlModels) "▾ 收起高级模型扩展" else "▸ 高级模型扩展（自定义 .onnx / YOLO，可选）",
+                    text = if (expandAdvancedDlModels) "▾ 收起高级模型替换" else "▸ 高级模型扩展（导入自定义 / TT100K .onnx，可选）",
                     color = AccentCyan,
                     fontSize = 12.sp,
                     modifier = Modifier.clickable { expandAdvancedDlModels = !expandAdvancedDlModels }
                 )
 
                 if (expandAdvancedDlModels) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("YOLO 地标辅助检测（高级可选）", color = TextPrimary, fontSize = 13.sp)
-                            Text("导入自定义 yolo11n_landmarks.onnx 后辅助增强地标置信度", color = TextSecondary, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = cfg.yoloAssistEnabled,
-                            onCheckedChange = { container.setYoloAssistEnabled(it) }
-                        )
-                    }
 
                     OnnxModelKind.entries.forEach { kind ->
                         val status = onnxStatuses[kind]
