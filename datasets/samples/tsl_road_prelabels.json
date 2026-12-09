@@ -1,0 +1,62 @@
+[
+  {
+    "version": 1,
+    "session_id": "imported_yolo_yolo_road_demo",
+    "route_id": "home_east",
+    "scenario": "road_dataset_import",
+    "lens": "1x",
+    "approach": "南向北",
+    "videoSeconds": 3.0,
+    "replayStep": null,
+    "direction": "不提示",
+    "command": "NONE",
+    "lead_time_ms": 2500,
+    "landmark_note": "红绿灯 + 小汽车",
+    "state": "candidate"
+  },
+  {
+    "version": 1,
+    "session_id": "imported_yolo_yolo_road_demo",
+    "route_id": "home_east",
+    "scenario": "road_dataset_import",
+    "lens": "1x",
+    "approach": "南向北",
+    "videoSeconds": 6.0,
+    "replayStep": null,
+    "direction": "左转",
+    "command": "LEFT_TURN",
+    "lead_time_ms": 2500,
+    "landmark_note": "向左转弯 + 小汽车",
+    "state": "candidate"
+  },
+  {
+    "version": 1,
+    "session_id": "imported_yolo_yolo_road_demo",
+    "route_id": "home_east",
+    "scenario": "road_dataset_import",
+    "lens": "1x",
+    "approach": "南向北",
+    "videoSeconds": 10.0,
+    "replayStep": null,
+    "direction": "不提示",
+    "command": "NONE",
+    "lead_time_ms": 2500,
+    "landmark_note": "地库/小区闸机 + 地库柱号标识",
+    "state": "candidate"
+  },
+  {
+    "version": 1,
+    "session_id": "imported_yolo_yolo_road_demo",
+    "route_id": "home_east",
+    "scenario": "road_dataset_import",
+    "lens": "1x",
+    "approach": "南向北",
+    "videoSeconds": 14.0,
+    "replayStep": null,
+    "direction": "右转",
+    "command": "RIGHT_TURN",
+    "lead_time_ms": 2500,
+    "landmark_note": "向右转弯 + 施工锥桶",
+    "state": "candidate"
+  }
+]

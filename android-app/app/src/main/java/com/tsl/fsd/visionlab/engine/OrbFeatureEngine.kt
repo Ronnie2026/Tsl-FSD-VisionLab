@@ -1,0 +1,410 @@
+package com.tsl.fsd.visionlab.engine
+
+import android.graphics.Bitmap
+import android.util.Log
+import com.tsl.fsd.visionlab.model.CommandType
+import org.opencv.android.OpenCVLoader
+import org.opencv.android.Utils
+import org.opencv.calib3d.Calib3d
+import org.opencv.core.CvType
+import org.opencv.core.DMatch
+import org.opencv.core.KeyPoint
+import org.opencv.core.Mat
+import org.opencv.core.MatOfDMatch
+import org.opencv.core.MatOfKeyPoint
+import org.opencv.core.MatOfPoint2f
+import org.opencv.core.Point
+import org.opencv.core.Size
+import org.opencv.features2d.DescriptorMatcher
+import org.opencv.features2d.ORB
+import org.opencv.imgproc.Imgproc
+import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+data class OrbKeyframeTemplate(
+    val id: String,
+    val sequenceIndex: Int,
+    val keypointsXY: FloatArray,
+    val descriptorRows: Int,
+    val descriptorCols: Int,
+    val descriptorBytes: ByteArray,
+    val isTriggerPoint: Boolean,
+    val triggerCommand: CommandType,
+    val leadTimeMs: Int
+)
+
+data class OrbMatchResult(
+    val keypointCount: Int,
+    val bestLandmarkId: String?,
+    val bestSequenceIndex: Int,
+    val goodMatches: Int,
+    val inliers: Int,
+    val confidence: Double,
+    val isTriggerPoint: Boolean,
+    val triggerCommand: CommandType,
+    val leadTimeMs: Int,
+    val latencyMs: Double
+)
+
+data class MultiPackMatchInput(
+    val packId: String,
+    val templates: List<OrbKeyframeTemplate>
+)
+
+data class MultiPackMatchResult(
+    val keypointCount: Int,
+    val bestPackId: String?,
+    val bestMatch: OrbMatchResult?,
+    val secondBestPackId: String?,
+    val secondBestInliers: Int,
+    val ambiguousConflict: Boolean,
+    val latencyMs: Double
+)
+
+class OrbFeatureEngine {
+    @Volatile
+    var isReady: Boolean = false
+        private set
+
+    fun init(): Boolean {
+        if (isReady) return true
+        val ok = runCatching { OpenCVLoader.initLocal() }.getOrDefault(false)
+        isReady = ok
+        runCatching { Log.i(TAG, "OpenCV 4.9 ORB initialized: $ok") }
+        return ok
+    }
+
+    fun extractFromBitmap(
+        bitmap: Bitmap,
+        id: String,
+        sequenceIndex: Int,
+        isTriggerPoint: Boolean,
+        triggerCommand: CommandType,
+        leadTimeMs: Int
+    ): OrbKeyframeTemplate? {
+        if (!isReady && !init()) return null
+
+        val rgba = Mat()
+        val gray = Mat()
+        val resized = Mat()
+        val keypoints = MatOfKeyPoint()
+        val descriptors = Mat()
+        return try {
+            Utils.bitmapToMat(bitmap, rgba)
+            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+            val srcW = gray.cols()
+            val srcH = gray.rows()
+            val targetMat = if (srcW > TARGET_WIDTH) {
+                val targetH = max(1, (srcH.toDouble() * TARGET_WIDTH / srcW).roundToInt())
+                Imgproc.resize(gray, resized, Size(TARGET_WIDTH.toDouble(), targetH.toDouble()))
+                resized
+            } else {
+                gray
+            }
+
+            val orb = ORB.create(MAX_FEATURES)
+            orb.detectAndCompute(targetMat, Mat(), keypoints, descriptors)
+
+            val kpArray = keypoints.toArray()
+            if (kpArray.isEmpty() || descriptors.empty()) {
+                return null
+            }
+
+            val xy = FloatArray(kpArray.size * 2)
+            for (i in kpArray.indices) {
+                xy[i * 2] = kpArray[i].pt.x.toFloat()
+                xy[i * 2 + 1] = kpArray[i].pt.y.toFloat()
+            }
+
+            val rows = descriptors.rows()
+            val cols = descriptors.cols()
+            val bytes = ByteArray(rows * cols)
+            descriptors.get(0, 0, bytes)
+
+            OrbKeyframeTemplate(
+                id = id,
+                sequenceIndex = sequenceIndex,
+                keypointsXY = xy,
+                descriptorRows = rows,
+                descriptorCols = cols,
+                descriptorBytes = bytes,
+                isTriggerPoint = isTriggerPoint,
+                triggerCommand = triggerCommand,
+                leadTimeMs = leadTimeMs
+            )
+        } catch (t: Throwable) {
+            runCatching { Log.e(TAG, "extractFromBitmap failed", t) }
+            null
+        } finally {
+            rgba.release()
+            gray.release()
+            resized.release()
+            keypoints.release()
+            descriptors.release()
+        }
+    }
+
+    fun matchGrayFrame(
+        yPlane: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        templates: List<OrbKeyframeTemplate>
+    ): OrbMatchResult {
+        val multi = matchAcrossPacks(
+            yPlane = yPlane,
+            width = width,
+            height = height,
+            rowStride = rowStride,
+            packs = listOf(MultiPackMatchInput("single", templates))
+        )
+        return multi.bestMatch ?: OrbMatchResult(
+            keypointCount = multi.keypointCount,
+            bestLandmarkId = null,
+            bestSequenceIndex = -1,
+            goodMatches = 0,
+            inliers = 0,
+            confidence = 0.0,
+            isTriggerPoint = false,
+            triggerCommand = CommandType.NONE,
+            leadTimeMs = 0,
+            latencyMs = multi.latencyMs
+        )
+    }
+
+    /**
+     * 只对当前帧提取一次 ORB(500)，然后并行比对多个来向路线包，兼顾性能与多来向防冲突。
+     */
+    fun matchAcrossPacks(
+        yPlane: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        packs: List<MultiPackMatchInput>
+    ): MultiPackMatchResult {
+        val t0 = System.nanoTime()
+        if ((!isReady && !init()) || width <= 0 || height <= 0 || rowStride < width || packs.isEmpty()) {
+            val ms = (System.nanoTime() - t0) / 1_000_000.0
+            return MultiPackMatchResult(0, null, null, null, 0, false, ms)
+        }
+
+        val scale = if (width > TARGET_WIDTH) TARGET_WIDTH.toDouble() / width else 1.0
+        val outW = max(1, (width * scale).roundToInt())
+        val outH = max(1, (height * scale).roundToInt())
+
+        val grayBytes = ByteArray(outW * outH)
+        val dup = yPlane.duplicate()
+        val limit = dup.limit()
+        for (oy in 0 until outH) {
+            val sy = ((oy.toDouble() / outH) * height).toInt().coerceIn(0, height - 1)
+            val srcRowBase = sy * rowStride
+            val dstRowBase = oy * outW
+            for (ox in 0 until outW) {
+                val sx = ((ox.toDouble() / outW) * width).toInt().coerceIn(0, width - 1)
+                val idx = srcRowBase + sx
+                grayBytes[dstRowBase + ox] = if (idx in 0 until limit) dup.get(idx) else 0
+            }
+        }
+
+        val queryGray = Mat(outH, outW, CvType.CV_8UC1)
+        val queryKp = MatOfKeyPoint()
+        val queryDesc = Mat()
+        return try {
+            queryGray.put(0, 0, grayBytes)
+            val orb = ORB.create(MAX_FEATURES)
+            orb.detectAndCompute(queryGray, Mat(), queryKp, queryDesc)
+
+            val qKpArr = queryKp.toArray()
+            if (qKpArr.isEmpty() || queryDesc.empty()) {
+                val ms = (System.nanoTime() - t0) / 1_000_000.0
+                return MultiPackMatchResult(qKpArr.size, null, null, null, 0, false, ms)
+            }
+
+            val matcher = DescriptorMatcher.create(DescriptorMatcher.BRUTEFORCE_HAMMING)
+            var bestPackId: String? = null
+            var bestPackResult: OrbMatchResult? = null
+            var secondPackId: String? = null
+            var secondInliers = 0
+
+            for (pack in packs) {
+                val res = matchTemplatesInternal(
+                    matcher = matcher,
+                    qKpArr = qKpArr,
+                    queryDesc = queryDesc,
+                    templates = pack.templates,
+                    t0 = t0
+                )
+                val topInliers = bestPackResult?.inliers ?: -1
+                if (res.inliers > topInliers ||
+                    (res.inliers == topInliers && res.goodMatches > (bestPackResult?.goodMatches ?: -1))
+                ) {
+                    if (bestPackResult != null) {
+                        secondPackId = bestPackId
+                        secondInliers = bestPackResult.inliers
+                    }
+                    bestPackId = pack.packId
+                    bestPackResult = res
+                } else if (res.inliers > secondInliers) {
+                    secondPackId = pack.packId
+                    secondInliers = res.inliers
+                }
+            }
+
+            val totalMs = (System.nanoTime() - t0) / 1_000_000.0
+            val bestInliers = bestPackResult?.inliers ?: 0
+            val conflict = bestInliers >= MIN_INLIERS_VALID &&
+                secondInliers >= MIN_INLIERS_VALID &&
+                (bestInliers - secondInliers) < CONFLICT_INLIER_MARGIN
+
+            MultiPackMatchResult(
+                keypointCount = qKpArr.size,
+                bestPackId = bestPackId,
+                bestMatch = bestPackResult?.copy(latencyMs = totalMs),
+                secondBestPackId = secondPackId,
+                secondBestInliers = secondInliers,
+                ambiguousConflict = conflict,
+                latencyMs = totalMs
+            )
+        } catch (t: Throwable) {
+            runCatching { Log.e(TAG, "matchAcrossPacks failed", t) }
+            val ms = (System.nanoTime() - t0) / 1_000_000.0
+            MultiPackMatchResult(0, null, null, null, 0, false, ms)
+        } finally {
+            queryGray.release()
+            queryKp.release()
+            queryDesc.release()
+        }
+    }
+
+    private fun matchTemplatesInternal(
+        matcher: DescriptorMatcher,
+        qKpArr: Array<KeyPoint>,
+        queryDesc: Mat,
+        templates: List<OrbKeyframeTemplate>,
+        t0: Long
+    ): OrbMatchResult {
+        var bestTpl: OrbKeyframeTemplate? = null
+        var bestGood = 0
+        var bestInliers = 0
+
+        for (tpl in templates) {
+            if (tpl.descriptorRows <= 0 || tpl.descriptorCols <= 0 || tpl.descriptorBytes.isEmpty()) continue
+            val trainDesc = Mat(tpl.descriptorRows, tpl.descriptorCols, CvType.CV_8UC1)
+            val knnMatches = ArrayList<MatOfDMatch>()
+            try {
+                trainDesc.put(0, 0, tpl.descriptorBytes)
+                if (queryDesc.rows() < 2 || trainDesc.rows() < 2) continue
+                matcher.knnMatch(queryDesc, trainDesc, knnMatches, 2)
+
+                val goodMatches = ArrayList<DMatch>()
+                for (pair in knnMatches) {
+                    val arr = pair.toArray()
+                    if (arr.size >= 2 && arr[0].distance < RATIO_THRESH * arr[1].distance) {
+                        goodMatches.add(arr[0])
+                    }
+                    pair.release()
+                }
+
+                val inliers = if (goodMatches.size >= MIN_GOOD_FOR_HOMOGRAPHY) {
+                    countHomographyInliers(qKpArr, tpl.keypointsXY, goodMatches)
+                } else {
+                    0
+                }
+
+                if (inliers > bestInliers || (inliers == bestInliers && goodMatches.size > bestGood)) {
+                    bestInliers = inliers
+                    bestGood = goodMatches.size
+                    bestTpl = tpl
+                }
+            } finally {
+                trainDesc.release()
+                knnMatches.forEach { it.release() }
+            }
+        }
+
+        val confidence = (bestInliers / 25.0).coerceIn(0.0, 1.0)
+        val matched = bestTpl != null && bestInliers >= MIN_INLIERS_VALID
+        val ms = (System.nanoTime() - t0) / 1_000_000.0
+
+        return if (matched && bestTpl != null) {
+            OrbMatchResult(
+                keypointCount = qKpArr.size,
+                bestLandmarkId = bestTpl.id,
+                bestSequenceIndex = bestTpl.sequenceIndex,
+                goodMatches = bestGood,
+                inliers = bestInliers,
+                confidence = confidence,
+                isTriggerPoint = bestTpl.isTriggerPoint,
+                triggerCommand = bestTpl.triggerCommand,
+                leadTimeMs = bestTpl.leadTimeMs,
+                latencyMs = ms
+            )
+        } else {
+            OrbMatchResult(
+                keypointCount = qKpArr.size,
+                bestLandmarkId = null,
+                bestSequenceIndex = -1,
+                goodMatches = bestGood,
+                inliers = bestInliers,
+                confidence = confidence,
+                isTriggerPoint = false,
+                triggerCommand = CommandType.NONE,
+                leadTimeMs = 0,
+                latencyMs = ms
+            )
+        }
+    }
+
+    private fun countHomographyInliers(
+        queryKp: Array<KeyPoint>,
+        trainXY: FloatArray,
+        goodMatches: List<DMatch>
+    ): Int {
+        val srcList = ArrayList<Point>(goodMatches.size)
+        val dstList = ArrayList<Point>(goodMatches.size)
+        for (m in goodMatches) {
+            val qIdx = m.queryIdx
+            val tIdx = m.trainIdx
+            if (qIdx in queryKp.indices && (tIdx * 2 + 1) < trainXY.size) {
+                srcList.add(queryKp[qIdx].pt)
+                dstList.add(Point(trainXY[tIdx * 2].toDouble(), trainXY[tIdx * 2 + 1].toDouble()))
+            }
+        }
+        if (srcList.size < MIN_GOOD_FOR_HOMOGRAPHY) return 0
+
+        val srcMat = MatOfPoint2f()
+        val dstMat = MatOfPoint2f()
+        val mask = Mat()
+        var homography: Mat? = null
+        return try {
+            srcMat.fromList(srcList)
+            dstMat.fromList(dstList)
+            homography = Calib3d.findHomography(srcMat, dstMat, Calib3d.RANSAC, 5.0, mask)
+            if (homography.empty() || mask.empty()) {
+                0
+            } else {
+                val maskBytes = ByteArray(mask.rows() * mask.cols())
+                mask.get(0, 0, maskBytes)
+                maskBytes.count { it.toInt() != 0 }
+            }
+        } catch (_: Throwable) {
+            0
+        } finally {
+            srcMat.release()
+            dstMat.release()
+            mask.release()
+            homography?.release()
+        }
+    }
+
+    companion object {
+        private const val TAG = "OrbFeatureEngine"
+        private const val TARGET_WIDTH = 480
+        private const val MAX_FEATURES = 500
+        private const val RATIO_THRESH = 0.75f
+        private const val MIN_GOOD_FOR_HOMOGRAPHY = 8
+        const val MIN_INLIERS_VALID = 10
+        const val CONFLICT_INLIER_MARGIN = 3
+    }
+}

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tsl-FSD-VisionLab · PC 端视频标注与局域网同步工作台</title>
+  <style>
+    :root {
+      --bg: #0d131d; --card: #151e2a; --card2: #1b2736; --line: #2c3a4b;
+      --fg: #eef4fa; --sub: #a8b6c6; --accent: #77e2ce; --warn: #ffd28e; --danger: #ff8a8a;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; border-bottom: 1px solid var(--line); background: #101824; }
+    header h1 { margin: 0; font-size: 18px; color: var(--accent); }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #183a35; color: var(--accent); border: 1px solid #3a7b6f; }
+    main { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; max-width: 1320px; margin: 18px auto; padding: 0 18px 40px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    .card h2 { margin: 0 0 10px; font-size: 15px; color: var(--accent); }
+    video { width: 100%; aspect-ratio: 16/9; background: #070b11; border-radius: 8px; border: 1px solid var(--line); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    input, select, button { font: inherit; color: var(--fg); background: var(--card2); border: 1px solid #41546c; border-radius: 7px; padding: 7px 10px; }
+    button { cursor: pointer; }
+    button.primary { background: #214e46; border-color: #54a395; color: #eafffa; font-weight: 600; }
+    button.warn { background: #3b2d18; border-color: #d79c43; color: var(--warn); }
+    button.danger { background: #3a1d22; border-color: #a94c57; color: var(--danger); padding: 4px 8px; font-size: 12px; }
+    .chip { background: var(--card2); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; }
+    .chip.active { border-color: var(--accent); color: var(--accent); background: #153432; }
+    .list { max-height: 240px; overflow: auto; margin-top: 10px; display: grid; gap: 6px; }
+    .item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); font-size: 12px; }
+    .qr-box { display: flex; gap: 14px; align-items: center; background: #101721; border: 1px solid var(--line); padding: 12px; border-radius: 10px; margin-top: 10px; }
+    .qr-box img { width: 164px; height: 164px; border-radius: 8px; background: #fff; padding: 4px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; color: var(--warn); word-break: break-all; }
+    .sub { color: var(--sub); font-size: 12px; }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Tsl-FSD-VisionLab · PC 端标注工作台</h1>
+      <div class="sub">快捷键：<b>A</b>=左转 · <b>D</b>=右转 · <b>W</b>=直行 · <b>S</b>=不提示 · <b>Space</b>=播放/暂停</div>
+    </div>
+    <span class="badge" id="lanBadge">正在探测局域网...</span>
+  </header>
+
+  <main>
+    <!-- 左侧：视频播放与打标 -->
+    <section class="card">
+      <h2>1. 导入视频并打标</h2>
+      <div class="row">
+        <label>选择本地视频 <input id="videoFile" type="file" accept="video/*"></label>
+        <label>导入已有预标注 JSON <input id="jsonFile" type="file" accept=".json,application/json"></label>
+      </div>
+      <div style="margin-top:10px">
+        <video id="video" controls></video>
+      </div>
+      <div class="row">
+        <input id="routeId" value="home_east" placeholder="场景 ID (如 home_east)">
+        <input id="approach" value="南向北" placeholder="来向 (如 南向北)">
+        <select id="lens">
+          <option value="1x">1x</option>
+          <option value="0.5x">0.5x</option>
+        </select>
+        <input id="note" placeholder="地标备注 (或点下方快捷词典)" style="flex:1">
+      </div>
+      <div class="row" id="approachChips"></div>
+      <div class="row" id="noteChips"></div>
+      <div class="row">
+        <button class="primary" data-dir="左转" data-cmd="LEFT_TURN">标左转 (A)</button>
+        <button class="primary" data-dir="右转" data-cmd="RIGHT_TURN">标右转 (D)</button>
+        <button class="primary" data-dir="直行" data-cmd="STRAIGHT">标直行 (W)</button>
+        <button data-dir="不提示" data-cmd="NONE">标不提示 (S)</button>
+      </div>
+    </section>
+
+    <!-- 右侧：候选列表与手机同步 -->
+    <section class="card">
+      <h2>2. 候选列表与写入手机 App</h2>
+      <div class="row">
+        <button class="primary" id="publishBtn">发布到局域网供手机扫码</button>
+        <button class="warn" id="adbBtn">通过 USB/ADB 直推手机</button>
+        <button id="downloadBtn">导出本地 JSON</button>
+        <button class="danger" id="clearBtn">清空</button>
+      </div>
+      <div class="sub" id="statusMsg" style="margin-top:8px">当前共 0 条标注；也可先点「发布」同步示例预标注。</div>
+
+      <div class="qr-box">
+        <img id="qrImg" alt="局域网同步二维码">
+        <div>
+          <div style="font-weight:600;color:var(--accent)">手机端扫码 / 局域网自动发现</div>
+          <div class="sub" style="margin:4px 0">在手机 App「标注 → 从 PC 同步 / 扫码」中：</div>
+          <div class="sub">• 点「自动发现局域网 PC」或「扫 PC 二维码」</div>
+          <div class="mono" id="labelsUrlText" style="margin-top:6px">加载中...</div>
+        </div>
+      </div>
+
+      <div class="list" id="labelList"></div>
+    </section>
+  </main>
+
+  <script>
+    const APPROACHES = ['南向北', '北向南', '东向西', '西向东', '进地库', '出地库'];
+    const PRESETS = ['向左转弯牌(i5)', '向右转弯牌(i6)', '直行指示牌(i4)', '入口闸机', '下坡坡道', '柱号标识', '红绿灯', '施工锥桶', '斑马线'];
+
+    const el = id => document.getElementById(id);
+    const video = el('video');
+    let labels = [];
+    let videoUrl = '';
+
+    function renderChips() {
+      el('approachChips').replaceChildren(...APPROACHES.map(a => {
+        const b = document.createElement('span');
+        b.className = 'chip' + (el('approach').value === a ? ' active' : '');
+        b.textContent = a;
+        b.onclick = () => { el('approach').value = a; renderChips(); };
+        return b;
+      }));
+      el('noteChips').replaceChildren(...PRESETS.map(p => {
+        const b = document.createElement('span');
+        b.className = 'chip' + (el('note').value === p ? ' active' : '');
+        b.textContent = p;
+        b.onclick = () => { el('note').value = p; renderChips(); };
+        return b;
+      }));
+    }
+
+    function renderList() {
+      const box = el('labelList');
+      box.replaceChildren(...labels.map((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'item';
+        const info = document.createElement('span');
+        info.textContent = `#${idx + 1} ${item.videoSeconds ?? '-'}s · ${item.approach} · ${item.direction} · ${item.landmark_note || '-'}`;
+        const del = document.createElement('button');
+        del.className = 'danger';
+        del.textContent = '删除';
+        del.onclick = () => { labels.splice(idx, 1); renderList(); };
+        row.append(info, del);
+        return row;
+      }));
+      el('statusMsg').textContent = `当前列表共 ${labels.length} 条标注。`;
+    }
+
+    function addMark(direction, command) {
+      if (!video.paused) video.pause();
+      const sec = Number.isFinite(video.currentTime) && video.src ? Number(video.currentTime.toFixed(2)) : 0;
+      labels.push({
+        version: 1,
+        session_id: 'pc_studio_' + Date.now(),
+        route_id: el('routeId').value.trim() || 'home_east',
+        scenario: 'pc_studio_label',
+        lens: el('lens').value,
+        approach: el('approach').value.trim() || '南向北',
+        videoSeconds: sec,
+        replayStep: null,
+        direction,
+        command,
+        lead_time_ms: 2500,
+        landmark_note: el('note').value.trim(),
+        state: 'candidate'
+      });
+      renderList();
+    }
+
+    document.querySelectorAll('button[data-dir]').forEach(btn => {
+      btn.onclick = () => addMark(btn.dataset.dir, btn.dataset.cmd);
+    });
+
+    window.addEventListener('keydown', e => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'a') addMark('左转', 'LEFT_TURN');
+      else if (k === 'd') addMark('右转', 'RIGHT_TURN');
+      else if (k === 'w') addMark('直行', 'STRAIGHT');
+      else if (k === 's') addMark('不提示', 'NONE');
+      else if (e.code === 'Space') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+    });
+
+    el('videoFile').onchange = () => {
+      const f = el('videoFile').files[0];
+      if (!f) return;
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      videoUrl = URL.createObjectURL(f);
+      video.src = videoUrl;
+    };
+
+    el('jsonFile').onchange = async () => {
+      const f = el('jsonFile').files[0];
+      if (!f) return;
+      try {
+        const arr = JSON.parse(await f.text());
+        if (!Array.isArray(arr)) throw new Error('JSON 必须是数组');
+        labels = labels.concat(arr);
+        if (arr[0]) {
+          el('routeId').value = arr[0].route_id || el('routeId').value;
+          el('approach').value = arr[0].approach || el('approach').value;
+        }
+        renderChips();
+        renderList();
+      } catch (err) {
+        alert('导入失败: ' + err.message);
+      }
+    };
+
+    el('publishBtn').onclick = async () => {
+      const resp = await fetch('/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(labels)
+      });
+      const res = await resp.json();
+      el('statusMsg').textContent = res.ok
+        ? `已发布 ${res.count} 条标注到局域网！请用手机 App 扫码或自动发现拉取。`
+        : `发布失败: ${res.error}`;
+      refreshInfo();
+    };
+
+    el('adbBtn').onclick = async () => {
+      await el('publishBtn').onclick();
+      const resp = await fetch('/api/adb-push', { method: 'POST' });
+      const res = await resp.json();
+      el('statusMsg').textContent = res.ok
+        ? `已通过 USB/ADB 推送到手机 ${res.remote_path}`
+        : `ADB 推送失败: ${res.error}`;
+    };
+
+    el('downloadBtn').onclick = () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(labels, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = (el('routeId').value.trim() || 'labels') + '_prelabels.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    el('clearBtn').onclick = () => { labels = []; renderList(); };
+
+    async function refreshInfo() {
+      const info = await (await fetch('/api/info')).json();
+      el('lanBadge').textContent = `局域网 IP: ${info.lan_ip}:${info.port} (网段 ${info.subnet}.*) · 已发布 ${info.latest_count} 条`;
+      el('labelsUrlText').textContent = info.labels_url;
+      el('qrImg').src = '/api/qr.svg?data=' + encodeURIComponent(info.labels_url) + '&t=' + Date.now();
+    }
+
+    async function boot() {
+      renderChips();
+      const latest = await (await fetch('/api/latest-labels')).json();
+      if (Array.isArray(latest) && latest.length > 0) {
+        labels = latest;
+        renderList();
+      }
+      refreshInfo();
+    }
+
+    boot();
+  </script>
+</body>
+</html>

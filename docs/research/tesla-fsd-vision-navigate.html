@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tesla FSD vision navigate</title>
+<style>
+:root{color-scheme:dark;--bg:#0d131d;--card:#151e2a;--line:#2c3a4b;--fg:#eef4fa;--sub:#a8b6c6;--accent:#77e2ce;--warm:#ffd28e}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"PingFang SC",sans-serif}main{width:min(1120px,100%);margin:auto;padding:23px clamp(14px,4vw,38px) 64px}.strap,.eyebrow{font-size:11px;font-weight:750;letter-spacing:.15em;color:#9ed7d1}.strap{display:flex;justify-content:space-between;gap:15px;border-bottom:1px solid var(--line);padding:0 0 14px}.hero{padding:24px 0 17px}h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,6vw,58px);letter-spacing:-.05em;line-height:1.07;margin:8px 0 10px}h2{font-size:24px;letter-spacing:-.02em}h3{font-size:16px}p,.soft{color:var(--sub)}a{color:var(--accent);text-underline-offset:3px}.nav{display:flex;gap:12px;flex-wrap:wrap;margin:11px 0 20px}.nav a{color:#dcecf3}.panel{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden}.section{margin:25px 0}.part{padding:16px}.part h2,.part h3{margin-bottom:6px}.deck{display:grid;grid-template-columns:minmax(0,1.66fr) minmax(255px,1fr)}.frame{position:relative;overflow:hidden;min-height:230px;aspect-ratio:16/9;background:#172734}.frame svg,.frame video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}.frame video[hidden]{display:none}.frame .stamp{position:absolute;top:11px;left:12px;background:#101922cf;border:1px solid #56606c;padding:4px 7px;border-radius:5px;font-size:11px}.cue{position:absolute;bottom:9%;left:7%;border:1px solid #bff4e8;background:#072e2aed;color:#e0fff9;padding:9px 14px;border-radius:11px;display:flex;align-items:center;gap:10px;max-width:88%;box-shadow:0 4px 30px #0009}.cue[hidden]{display:none}.cue b{font-size:34px;color:#90f2e1;line-height:1}.cue strong{font-size:17px}.rail{border-left:1px solid var(--line);padding:14px}.field{display:grid;gap:5px;margin-top:9px;font-size:12px;color:var(--sub)}button,select,input{font:inherit;color:var(--fg);border:1px solid #43546a;border-radius:7px;background:#202d3e;padding:7px 9px;min-width:0}button{cursor:pointer}button.primary{background:#244f47;border-color:#569f91;color:#e8fff9}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #83e0d5;outline-offset:2px}.controls{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}.controls button{font-size:12px}.status{margin-top:9px;padding:8px 9px;border-radius:7px;border:1px solid var(--line);font-size:13px;color:var(--warm)}.status.good{color:var(--accent);border-color:#4c8177}.trace{display:grid;gap:0;padding:0 14px 8px}.trace div{border-top:1px solid var(--line);padding:7px 0;display:flex;gap:8px;justify-content:space-between;font-size:12px}.trace div span{color:var(--sub)}.notes{padding:11px 14px;border-top:1px solid var(--line)}.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.cards>div{border:1px solid var(--line);border-radius:8px;padding:11px;background:#101925}.cards p,.fine{font-size:13px}.warn{border-left:3px solid #efbc71;padding:6px 9px;background:#32291c;color:#f7d3a2;margin-top:11px}.ref{border-top:1px solid var(--line);padding:11px 0}.ref:first-of-type{margin-top:8px}.ref p{font-size:13px}ol,ul{padding-left:19px;margin:7px 0}.local{margin-top:11px;padding-top:12px;border-top:1px solid var(--line)}.log{white-space:pre-wrap;font:12px ui-monospace,monospace;color:#c7d7e5;margin:5px 0}.marklist{font-size:12px;color:#a8b6c6;margin:5px 0}
+@media(max-width:740px){.deck{grid-template-columns:1fr}.rail{border-left:0;border-top:1px solid var(--line)}.frame{min-height:190px}.cards{grid-template-columns:1fr}.hero{padding-top:16px}.strap{font-size:10px}}
+#hardware .hardware-steps{list-style:decimal-leading-zero;padding-left:2.1em;margin:16px 0}#hardware .hardware-steps>li{padding:10px 0;border-bottom:1px solid var(--line)}#hardware .hardware-steps>li::marker{color:var(--accent);font-weight:700}#hardware li p{margin-top:4px}#hardware a{overflow-wrap:anywhere}#phase-one{margin-bottom:20px}#phase-one p+p{margin-top:8px}</style></head>
+<body><main><div class="strap"><span>视觉路线记忆 / 非官方研究原型</span><span>原型 v0.1 · 可离线打开</span></div>
+<div class="hero"><div class="eyebrow">单摄像头 · 固定路线 · 人来确认</div><h1>Tesla FSD vision navigate</h1><p>在小区入口和公司地库，用地理范围先启用识别，用视觉确认入口和来向，再给语音和画面提示。</p></div>
+<nav class="nav" aria-label="页面导航"><a href="#phase-one">当前方案</a><a href="#demo">交互原型</a><a href="#design">背景与功能</a><a href="#refs">开源参考</a><a href="#accept">验收方法</a><a href="#hardware">硬件与开源研究</a></nav>
+<aside id="phase-one" class="panel part" aria-labelledby="phase-one-title"><div class="eyebrow">当前决定 / 第一阶段</div><h2 id="phase-one-title">只做安卓，不先买硬件</h2><p><b>自然地标为主：</b>用手边安卓手机固定机位，录一条熟悉路线，停车后标记提醒点。第一轮用 ORB 特征匹配加连续多帧确认，先不训练模型，也不追求精确坐标。拿独立趟次测正向、反向、相似岔口与暗光，记漏报、误报、方向和提醒提前量。认不准就不播。</p><p><b>贴标兜底：</b>只有同一个路口反复认错，才考虑经许可加不同编号的标记。它不是第一阶段的前置条件。</p><p><b>P4 后置：</b>安卓功能过关后，再用同一批回放评估 P4 的识别与延迟；当前不采购、不移植。下列其他板型保留为历史调研，不在当前实施范围内。</p></aside>
+<section id="demo" class="panel"><div class="part"><div class="eyebrow">01 / 交互原型</div><h2>从进围栏到正确提示</h2><p class="fine">下面是示意画面和预置观测，不连接车、相机或真实 GPS。导入本地视频只提供人工回放标注，不做自动识别。</p></div>
+<div class="deck"><div class="frame">
+<svg viewBox="0 0 800 450" role="img" aria-label="地库入口示意图"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#496273"/><stop offset="1" stop-color="#172835"/></linearGradient></defs><rect width="800" height="450" fill="url(#g)"/><path d="M0 0L289 106H510L800 0V450H0Z" fill="#334958"/><path d="M0 450L286 205H510L800 450Z" fill="#242d32"/><path d="M371 450L383 240M450 450L417 240" stroke="#d1c9a2" stroke-width="4" stroke-dasharray="23 12"/><path d="M18 75H129V333H18zm645 39h96v216h-96zM173 127h64v145h-64zm403 8h58v130h-58z" fill="#70848e"/><path d="M18 317H129M663 316H759M173 255H237M576 249H634" stroke="#e3aa55" stroke-width="22"/><path d="M0 26l286 91h224L800 26M285 205H510" fill="none" stroke="#9bb1bd" stroke-width="4"/><rect x="295" y="113" width="210" height="62" rx="7" fill="#152934" stroke="#93b0be"/><text x="400" y="153" text-anchor="middle" fill="#e4f1f6" font-size="28" font-family="system-ui">B2 · 东入口</text><text x="46" y="177" fill="#eaf6fa" font-size="29" font-family="system-ui">A12</text><text x="681" y="206" fill="#eaf6fa" font-size="26" font-family="system-ui">A13</text></svg>
+<video id="video" controls playsinline hidden aria-label="本地视频回放"></video><span class="stamp" id="stamp">示意画面 · 非实时</span><div class="cue" id="cue" hidden><b id="arrow">←</b><strong id="cueText"></strong></div></div>
+<div class="rail"><h3>路线回放</h3>
+<label class="field">场景<select id="scene"><option value="home">小区东门 · 允许左转提醒</option><option value="garage">公司地库 · 入库后 GPS 失锁</option><option value="reverse">反方向经过同一入口</option><option value="stranger">陌生地库 · 相似柱号</option><option value="unknown">未确认入口，在地库直接启动</option></select></label>
+<label class="field">镜头配置<select id="lens"><option value="1">1× · 有已验样本</option><option value="05">0.5× · 模拟未验样本</option></select></label>
+<div class="controls"><button id="next" class="primary">前进一步</button><button id="reset">重置</button><button id="leave" hidden>返回模拟</button><button id="voice" disabled>试听本条语音</button></div>
+<div class="status" id="status" role="status"></div><div id="trace" class="trace"></div></div></div>
+<div class="notes"><h3>自己标注路线</h3><p class="fine">停车后导入视频，拖到想提醒的那一刻，点左、右、直行或不提示。只保存时间和标签；本地视频不上传，标签可导出，候选不会自动变成已验规则。</p><div class="controls"><label class="field">本地视频 <input id="pick" type="file" accept="video/*"></label><label class="field">来向 <input id="approach" maxlength="28" value="南向北" aria-label="来向"></label></div>
+<div class="controls" id="marks"><button data-dir="左转">标左转</button><button data-dir="右转">标右转</button><button data-dir="直行">标直行</button><button data-dir="不提示">标不提示</button><button id="export" disabled>导出标注 JSON</button></div><div id="marklog" class="marklist" aria-live="polite">还没有标注。</div></div></section>
+<section id="design" class="section panel part"><div class="eyebrow">02 / 项目背景与功能</div><h2>重点做视觉路线复走，不做通用室内导航</h2><p>场景是自己常走的几个入口，不要求陌生环境规划。借手机室内导航的标点、回放与播报交互，核心用视觉地点识别与顺序匹配。暂不做全地库地图、自动驾驶控制或轨迹投影。</p>
+<div class="cards" style="margin-top:10px"><div><h3>1 · 录一遍，再教它</h3><p>不挡视线的前挡固定机位；录入路况、按时间戳关联可用的 GPS 点、镜头与机位。停车后在回放标出地标、来向与提示点。第一版不用 RAW、不全程保留，异常可保存短片复核。</p></div><div><h3>2 · 地理先筛，视觉再确认</h3><p>地面进自定义围栏，只加载该点位路线；视觉确认入口和地标顺序后才能提醒。进地库后只保留刚验证过的路线，靠连续地标续接；不明入口的冷启动、认丢或两路冲突时静默。</p></div><div><h3>3 · 同路线，两套镜头样本</h3><p>先用现有手机对比 1× 和 0.5×。固定后保持机位；两种视角录过并分别验证才能都启用，不按录像秒数触发。不够认才在授权地点加不同编号的哑光 AprilTag。</p></div><div><h3>4 · 人工纠正，不即时改模型</h3><p>纠正先进入候选；标记错误、漏报或时机偏晚，复核后在独立样本重测，再发布本机路线版本；保留旧版可回退。</p></div></div>
+<p class="warn">行驶时以语音为主；画面给停车回放或乘客看。箭头是画面上的信息提示，不是贴地轨迹，更不是车控输出。</p></section>
+<section id="refs" class="section panel part"><div class="eyebrow">03 / 开源参考</div><h2>借哪段，别照搬哪段</h2>
+<div class="ref"><h3><a href="https://github.com/occamLab/Clew">Clew · GitHub</a></h3><p>借手机端录路、路标编辑、语音引导的交互。原项目面向步行室内导航，不能当车用定位或自动驾驶方案。</p></div>
+<div class="ref"><h3><a href="https://github.com/qcr/openseqslam2">OpenSeqSLAM2.0 · GitHub</a> · <a href="https://arxiv.org/abs/1804.02156">论文</a></h3><p>先读这项：看多帧地点匹配怎样处理场景外观变化；代码是 MATLAB 工具箱，不是可直接接进手机的 SDK。</p></div>
+<div class="ref"><h3><a href="https://github.com/QVPR/teach-repeat">QVPR Teach &amp; Repeat · GitHub</a></h3><p>借「录制路线时保存关键画面、复走时重新定位」的结构；原项目还用轮速里程计，不照搬它的机器人控制部分。</p></div>
+<div class="ref"><h3><a href="https://github.com/AprilRobotics/apriltag">AprilTag · GitHub</a> · <a href="https://docs.opencv.org/4.x/d7/dff/tutorial_feature_homography.html">OpenCV 特征匹配示例</a></h3><p>前者仅作相似地标的低成本补充；后者参考如何匹配已知视觉标志。优先拿现成柱号、门牌、坡道录视频，不买额外定制硬件。</p></div>
+<div class="ref"><h3><a href="https://manuals.lixiang.com/zh-cn/W022026MAX/20260805185610/52ad9102fa3.html">量产用例：理想空间记忆</a></h3><p>只对照「先走一遍、下次到了已学习路线再启动」的使用边界。手册不是底层实现，也不意味着要复刻其泊车控制。</p></div><div id="project-guideline" style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px"><h3>Google Project Guideline · 安卓 SLAM 与方向提示参考</h3>
+<p><b>它确实用了 SLAM，但不是靠 SLAM 识线。</b>Android NDK 的 ARCore 结合相机特征与 IMU，估算手机的位置和朝向；另一条链路用 MediaPipe 跑引导线分割与深度模型。系统把多帧识出的线投到局部空间、拟合路径，再用声音提示偏移和转弯；跟踪丢失有单独提示。开源项目有 Android C++/JNI、模型和 Unreal 仿真；ARCore 内部实现不等于随项目开源。</p>
+<p><b>取舍：</b>适合借鉴 Android 的 C++/JNI 架构、跟踪置信状态、低延迟音频，以及以后想让箭头贴地时的相机位姿方案。它要求连续可见的实体引导线，不是录过一次就能跨趟认出地库入口；ARCore 的局部位姿也不等于识别出哪个入口。停车场暗光、弱纹理和坡道条件需单独验证。</p>
+<p><b>本期不改主线：</b>安卓先做 GPS 围栏＋自然地标序列匹配，验证正反来向、提醒提前量和误报。Guideline / ARCore 列为增强参考：先解决认路，再评估是否需要在验证过的地标之间跟踪短段运动或做贴地箭头；跟踪不可靠就回退到普通提示或保持静默。不移植它的识线模型来认路，不接车控。</p>
+<p><a href="https://github.com/google-research/project-guideline#project-guideline">Project Guideline 源码与架构</a> · <a href="https://developers.google.com/ar/develop/fundamentals">ARCore 运动跟踪原理</a></p></div>
+</section>
+<section id="accept" class="section panel part"><div class="eyebrow">04 / 最低成本验收</div><h2>先证伪，再扩大范围</h2><ol><li>同一机位，录熟悉入口的白天、夜晚与反向经过；留一趟未参与标注的视频。</li><li>记录错地标、错方向、漏报、提醒过早或过晚；分镜头、来向、光线记结果。</li><li>重点测试围栏外的相似柱号、同一入口反向、进库 GPS 失锁、地库未知地点冷启动；错误提醒比漏报更严重。</li></ol><p class="fine">正式实现验收：未过独立回放不自动启用；未知不播。此原型验证交互和规则，不验证你手机上的真实识别精度。</p></section>
+<section id="hardware" class="section panel part" aria-labelledby="hardware-title">
+<div class="eyebrow">05 / 硬件与开源研究</div>
+<h2 id="hardware-title">先验证认路，再决定买哪块板</h2>
+<p>下列选项作为技术比较保留。当前只做安卓；P4 留待验证通过后再评估，其他板型不排进实施计划。端侧做的是视觉地点识别：既要认出地标，也要确认入口和接近方向。</p>
+<ol class="hardware-steps">
+<li><strong>优先 1 · 手边的安卓手机（不添置硬件）</strong><p>固定机位和倍率，录正向、反向、相似入口、暗光和逆光，用不同趟次分别做教学和盲测。手机便于同步位置和视频、现场回看；缺点是长期暴晒与后台运行，不当常驻设备。当前 HTML 只演示规则和打标，不会自动识别视频。</p></li>
+<li><strong>优先 2 · ESP32-P4（固定地标路线）</strong><p>若目标可用编号标记或少量稳定地标描述，先用 P4 摄像头板做轻量识别。普通 ESP32 适合做独立灯光或声音提示，不作为主视觉板。优点是小、低功耗；缺点是复杂画面和连续匹配的余量有限。<a href="https://github.com/espressif/esp-who">乐鑫视觉示例</a> · <a href="https://documentation.espressif.com/esp32-p4_datasheet_en.pdf">P4 芯片规格</a></p></li>
+<li><strong>优先 3 · 专用视觉板（P4 漏报，或不想贴标）</strong><p><b>MaixCAM</b>：带镜头的套件上手快，Python 做调试、C++ 有 SDK；选它快试。<b>Luckfox Pico Ultra / Ultra W</b>：RV1106 Linux、可挑相机、C/C++ 与 RKNN 示例；选它做可定制小盒子。两者是开发平台，需自行处理外壳、散热和供电，不是认证整机。<a href="https://github.com/sipeed/sipeed_wiki/blob/main/docs/hardware/en/maixcam/maixcam.md">MaixCAM</a> · <a href="https://wiki.luckfox.com/Luckfox-Pico-Ultra/">Luckfox</a> · <a href="https://github.com/LuckfoxTECH/luckfox_pico_rknn_example">推理例程</a></p></li>
+<li><strong>优先 4 · 工业整机（算法通过后再考虑常驻）</strong><p><b>EDATEC ED-CM4NANO</b>：103 × 62 × 32 mm，官方工作 −25～60 °C，有 CSI；小，但不选来贴玻璃暴晒。<b>Seeed reComputer R1000</b>：官方工作 −30～70 °C、无风扇；网关体积更大，以 USB 摄像头配合，主机放避光通风处。两款都不是已验证适用于本车的车规整机；摄像头、布线和供电另外核对。<a href="https://edatec.cn/docs/cm4nano/ds/1-product-overview/">EDATEC 规格</a> · <a href="https://wiki.seeedstudio.com/recomputer_r/">Seeed 规格</a></p></li>
+</ol>
+<h3>安卓端 C++ 与「可编程行车记录仪」参考</h3>
+<p><b>Android 原型：</b>CameraX 负责取帧，Kotlin 负责定位、回放和播报，用 NDK/JNI 调 C++ 做预处理、地标识别和连续匹配。先用 CPU 测准确率和耗时，必要时再做量化或硬件加速。把模型前后处理和匹配规则与 Android API 分离：换到 RV1106 或 P4 能复用路线数据、测试集和部分 C++，推理库、模型格式与算子支持则要分别验证，不能照搬 Android 二进制。<a href="https://developer.android.com/media/camera/camerax/analyze">CameraX</a> · <a href="https://developer.android.com/ndk/guides/jni-tips">NDK/JNI</a></p>
+<ul>
+<li><a href="https://github.com/videoreg/pi-videoreg">Pi-Videoreg</a>：开源 DIY 行车记录仪，可研究采集、录像与插件架构；不代表自带你的识别模型或成品耐热验证。</li>
+<li><a href="https://github.com/commaai/openpilot">openpilot / comma four</a>：有开放软件和实车设备，主要借鉴采集与热保护；不作为低价选型，也不接入车控。<a href="https://blog.comma.ai/0111release/">官方暴晒与温控记录</a></li>
+<li><a href="https://docs.luxonis.com/software-v3/depthai">Luxonis OAK4 / DepthAI</a>：可部署推理的工业视觉整机参考，不是低价记录仪；<a href="https://docs.luxonis.com/hardware/platform/environmental-specifications/operating-temperature">公布的整机工作范围为 −20～50 °C</a>，不能用芯片额定温度代替整机评级，不建议作为前挡直晒方案。</li>
+</ul>
+<p><b>采购前的硬门槛：</b>厂商明确允许部署自己的程序和模型（仅开放视频流不算）；提供整机工作与存储范围、热启动条件；核验镜头、内置电池或无电池设计、电源和外壳。尚未核实一款低价成品同时满足自定义推理、体积与前挡暴晒条件。</p>
+<h3 id="android-soc">开源安卓与端侧芯片 · 后续研究，不是本期采购</h3>
+<p>这里的“开放”指具体板卡能提供对应的 Android 板级源码或 SDK、编译及恢复文档；不等于芯片、摄像头驱动和 NPU 运行库全开源。Root 也不等于前摄可读或 NPU 可用。</p>
+<ul>
+<li><b>瑞芯微 RK3566 / RK3568（后续优先）</b>：有 Android C/C++ 的 RKNN 推理示例。若安卓验证通过、确有独立盒子需求，优先找资料齐全的 RK3568 板。<a href="https://github.com/airockchip/rknn-toolkit2/blob/master/rknpu2/examples/librknn_api_android_demo/README.md">官方 Android 推理示例</a></li>
+<li><b>瑞芯微 RK3588 / RK3588S（算力备选）</b>：沿用 RKNN 工具链；仅在较低一档用同批视频测出取帧、推理延迟或稳定性不达标时考虑。<a href="https://github.com/airockchip/rknn-toolkit2">RKNN 工具链</a></li>
+<li><b>晶晨 A311D（开放资料对照）</b>：以 Khadas VIM3 为例，可查 Android 源码与 NPU SDK；公开的 Android 分支较老，不能拿 Linux 模型示例当作 Android 测通。<a href="https://docs.khadas.com/products/sbc/vim3/development/android/download-android-source-code">Android 源码</a> · <a href="https://docs.khadas.com/products/sbc/vim3/npu/npu-sdk">NPU SDK</a></li>
+</ul><p><b>看板不看宣传：</b>下单前确认型号对应的 BSP/恢复镜像能获取、原厂镜头可被自己的 APK 连续读取、目标模型能在该 Android 镜像上跑通。用手机留出的同一批视频测误报、漏报和提醒提前量。P4 仍为非本期研究对象，不影响手机先跑通。</p>
+<h3>升级门槛</h3><p><b>功能先过：</b>同一套独立回放，记漏报、误报、方向报反、提醒提前量和处理延迟；认不准就静默。<b>部署再过：</b>整套设备验证高温停车后的冷启动与持续运行、镜头清晰度、掉电恢复。后视镜后优先只留镜头，主机避热，按所选相机核对线长。<a href="https://blog.comma.ai/0111release/">openpilot 温控实践</a>可参考，不当作车规认证证明。所有方案只提示或记录，不向车辆发送控制指令。</p>
+</section>
+<noscript><p>此预览未执行脚本。请下载 HTML 后在电脑浏览器打开以使用交互。</p></noscript></main>
+<script>
+const VN={
+ home:[
+ ['围栏外','未开始','—','停用','不提示'],
+ ['进入小区围栏','待识别','—','搜索候选','不提示'],
+ ['小区东门已确认','入口→东门','南向北','允许提示','左转']],
+ garage:[
+ ['进入公司围栏','待识别','—','搜索候选','不提示'],
+ ['公司入口已确认','公司闸机→下坡','进库','绑定地库路线','不提示'],
+ ['GPS 失锁，继承已确认地库','坡道→B2 A12','进库','允许提示','右转']],
+ reverse:[
+ ['进入小区围栏','待识别','—','搜索候选','不提示'],
+ ['小区东门已确认','东门→入口','北向南','来向不匹配','不提示']],
+ stranger:[
+ ['在授权围栏外','待识别','—','停用','不提示'],
+ ['在授权围栏外','与 B2 A12 相似','未知','地理不匹配','不提示']],
+ unknown:[
+ ['GPS 不可用，入口未确认','待识别','未知','未建立地库路线','不提示'],
+ ['GPS 不可用，入口未确认','与 B2 A12 相似','未知','未建立地库路线','不提示']]
+};
+function decide(id,step,lens){
+ const a=VN[id], s=a[Math.max(0,Math.min(step,a.length-1))].slice();if(lens==='05'&&s[4]!=='不提示'){s[3]='镜头样本未验证';s[4]='不提示'}return s;
+}
+if(typeof module!=='undefined')module.exports={decide,VN};
+if(typeof document!=='undefined'){
+ const el=id=>document.getElementById(id), scene=el('scene'), lens=el('lens'), names=['地理状态','视觉证据','来向','判定'];let step=0,label=[],url='',last=null;
+ function render(){
+  if(url){last=null;el('status').textContent='人工回放：拖到要标记的位置，选择下方方向。暂不执行识别。';el('status').classList.remove('good');el('trace').replaceChildren();el('cue').hidden=true;el('voice').disabled=true;el('next').disabled=true;el('reset').disabled=true;el('leave').hidden=false;return}
+  el('reset').disabled=false;el('leave').hidden=true;
+  const s=decide(scene.value,step,lens.value);last=s;const good=s[4]!=='不提示';
+  el('status').textContent='步骤 '+(step+1)+' / '+VN[scene.value].length+' · '+s[3]+' · '+s[4];el('status').classList.toggle('good',good);
+  el('trace').replaceChildren(...names.map((n,i)=>{const d=document.createElement('div');const a=document.createElement('span');a.textContent=n;const b=document.createElement('b');b.textContent=s[i];d.append(a,b);return d}));
+  el('cue').hidden=!good;el('voice').disabled=!good;el('arrow').textContent={'左转':'←','右转':'→','直行':'↑'}[s[4]]||'';el('cueText').textContent=good?'前方'+s[4]:'';
+  el('next').disabled=step>=VN[scene.value].length-1;
+ }
+ function reset(){step=0;render()}
+ scene.onchange=reset;lens.onchange=render;el('reset').onclick=reset;el('next').onclick=()=>{step=Math.min(step+1,VN[scene.value].length-1);render()};
+ el('voice').onclick=()=>{if(!last||last[4]==='不提示')return;if('speechSynthesis' in window && 'SpeechSynthesisUtterance' in window){const u=new SpeechSynthesisUtterance('前方'+last[4]);u.lang='zh-CN';speechSynthesis.cancel();speechSynthesis.speak(u)}else el('status').textContent+=' · 本浏览器不支持语音试听'};
+ el('leave').onclick=()=>{const v=el('video');v.pause();v.removeAttribute('src');v.hidden=true;URL.revokeObjectURL(url);url='';el('pick').value='';el('stamp').textContent='示意画面 · 非实时';reset()};
+ el('pick').onchange=()=>{const file=el('pick').files[0],video=el('video');if(!file)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(file);video.src=url;video.hidden=false;el('stamp').textContent='本地人工回放 · 不上传';reset()};
+ el('marks').onclick=e=>{const d=e.target.dataset.dir;if(!d)return;const v=el('video');if(!v.hidden)v.pause();const seconds=v.hidden?null:Number(v.currentTime.toFixed(2));label.push({version:1,scenario:scene.value,lens:lens.value,approach:el('approach').value.trim(),videoSeconds:seconds,replayStep:seconds===null?step+1:null,direction:d,state:'candidate'});el('marklog').textContent='已记录 '+label.length+' 条候选；最新：'+d+' · '+(seconds===null?'模拟步骤 '+(step+1):seconds+' 秒')+' · 待复核';el('export').disabled=false};
+ el('export').onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(label,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='vision-navigate-labels.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+ reset();
+}
+</script></body></html>

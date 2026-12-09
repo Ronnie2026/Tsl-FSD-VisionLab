@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.TslFsdVisionLab" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#FF0D131D</item>
+        <item name="android:navigationBarColor">#FF0D131D</item>
+    </style>
+</resources>

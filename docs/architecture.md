@@ -1,0 +1,190 @@
+# Tsl-FSD-VisionLab 系统架构与状态机详细设计
+
+本文档细化 Phase 1（Android 客户端跑通「录制 → 标注 → 视觉匹配 → 外部指令输出」）及 Phase 2+（ESP32-CAN 桥接、ESP32-P4、专用边缘视觉板）的软件分层、数据契约、状态机流转与开源训练闭环。
+
+---
+
+## 1. 分层总体架构
+
+系统坚持 **「端侧采集与输出壳」与「跨平台视觉判定内核」解耦**：
+
+- **Android 壳层（`android-app/`）**：Kotlin + Jetpack Compose，负责 CameraX 双用例采集、定位与 IMU 传感器同步、本地录制回放标注 UI、TTS/HUD 提示以及插件化外部指令网关（`CommandDispatcher`）。
+- **跨平台核心（`vision-core/`）**：纯 C++17 编写（无 Android API 强依赖），通过 JNI 暴露给 Android，同时可直接编译为桌面 C++ 命令行或 Python 绑定的离线盲测引擎，保证未来迁移到 **ESP32-P4 / RV1106 / RK3568** 时，路线数据与判定规则 **100% 复用**。
+- **外部与车端执行层（`protocol/` & `firmware/`）**：遵循 [`command-schema.json`](../protocol/command-schema.json) 与 [`esp32-bridge-frame.md`](../protocol/esp32-bridge-frame.md)，所有危险操作默认由 `dry_run = true` 拦截，车端安全由 ESP32 固件独立兜底。
+
+---
+
+## 2. Android 客户端模块划分
+
+| 模块包 | 核心职责 | 关键技术栈 |
+| :--- | :--- | :--- |
+| `camera` | 固定机位双倍率隔离采集（`1x` / `0.5x`），禁止自动切换变焦；输出 `VideoCapture` 录片流与 `ImageAnalysis` 抽帧缓冲 | CameraX (`YUV_420_888` 直传 JNI，零额外 JPEG 编解码开销) |
+| `sensor` | 记录带单调时钟（`elapsedRealtimeNanos`）的 GPS 经纬度/精度/航向角与 IMU 陀螺仪/加速度计数据 | FusedLocationProvider + SensorManager |
+| `recorder` | 管理录制会话目录（Session Bundle）、异常短片留存与停车后本地视频时间轴打标 | MediaStore / App 私有外部存储 + JSON 序列化 |
+| `route` | 路线包版本管理（区分 `candidate` 候选集与 `verified` 已验集），支持一键回退历史版本 | Room / 本地版本化目录 |
+| `engine` | JNI 封装层，将灰度/RGB 帧、镜头倍率、GPS 状态送入 `vision-core`，异步回收判定结果 | Android NDK + JNI + 独立单线程推理队列（背压丢旧帧） |
+| `dispatcher` | 标准化指令输出网关（`CommandDispatcher`），管理序号 `seq` 递增、限流与多路 `CommandSink` 异步分发 | Kotlin Coroutines + OkHttp / WebSocket / BLE / USB-OTG |
+| `ui` | 录制/标注工作台、行车 HUD（仅作只读大箭头 + 状态灯）、TTS 语音播报与外部接口配置页 | Jetpack Compose + Android `TextToSpeech` |
+
+### 2.1 `CommandDispatcher` 插件化输出通道
+
+所有外部输出共享同一份 `NavigationCommandEvent`（详见 [`command-schema.json`](../protocol/command-schema.json)），严禁网络 IO 阻塞视觉线程：
+
+1. **`LocalVoiceHudSink`**（默认启用）：触发低延迟中文 TTS（如「前方左转」）与 HUD 方向提示；仅当状态机输出非 `NONE` 时触发，带同路口防重复播报冷却。
+2. **`HttpWebhookSink`**：异步 `POST` JSON 到用户配置的外部 REST 接口（超时 `<= 800 ms`，失败仅记录审计日志，不影响识别循环）。
+3. **`WebSocketSink` / `MqttSink`**：维持低延迟长连接，供车机大屏、远程调试台或车载网关实时订阅状态流与转向指令。
+4. **`Esp32BridgeSink`（Phase 2）**：将事件编码为 13 字节二进制帧，通过 USB-CDC 串口或 BLE GATT 发送至 ESP32-CAN 桥接板，并负责 1 Hz 心跳保活与 `ACK` 状态回显。
+
+---
+
+## 3. 录制 Session Bundle 与标注 JSON 规范
+
+### 3.1 Session Bundle 目录结构
+
+每次录制在本地生成独立会话目录，确保音频/视频、传感器日志、标注标签与评测回放一一对应：
+
+```text
+sessions/
+└── 20261209_183012_company_b2_east_1x/
+    ├── manifest.json            # 录制元信息：设备型号、镜头(1x/0.5x)、分辨率、FPS、时间基准
+    ├── video.mp4                # CameraX 录制的前挡视频（Phase 1 不启用 RAW）
+    ├── telemetry.jsonl          # 逐条时间戳对齐的 GPS (lat/lon/accuracy/bearing) 与 IMU 采样
+    ├── labels.candidate.json    # 停车后在 App 内打标的候选标签（兼容原型导出格式）
+    └── keyframes/               # 抽取的确认地标关键帧与描述子缓存（发布 verified 时生成）
+```
+
+### 3.2 停车回放标注 JSON 格式（兼容原型）
+
+直接兼容研究原型 [`tesla-fsd-vision-navigate.html`](research/tesla-fsd-vision-navigate.html) 导出的 `vision-navigate-labels.json` 结构，并扩展路线发布所需的版本与时间窗口字段：
+
+```json
+[
+  {
+    "version": 1,
+    "session_id": "20261209_183012_company_b2_east_1x",
+    "route_id": "company_b2_east",
+    "scenario": "garage",
+    "lens": "1x",
+    "approach": "south_to_north",
+    "videoSeconds": 18.45,
+    "replayStep": null,
+    "direction": "左转",
+    "command": "LEFT_TURN",
+    "lead_time_ms": 2500,
+    "landmark_note": "B2东入口闸机后A12柱",
+    "state": "candidate"
+  }
+]
+```
+
+### 3.3 候选与发布分离原则
+- 行驶中人工点击「纠错 / 漏报 / 时机偏晚」或停车后新打的标签，**状态一律为 `candidate`**，绝对不直接覆盖当前行驶正在使用的路线库。
+- 必须先用未参与打标的独立盲测视频运行回放评测，确认零误报且提前量合格后，才将整套路线关键帧与规则打包发布为 `vX.Y-verified`；历史 `verified` 目录保留，随时支持一键回退。
+
+---
+
+## 4. `vision-core`（C++17）核心接口与状态机
+
+### 4.1 跨平台 C++ 核心接口草案
+
+`vision-core` 对外只暴露最小稳定 C/C++ 接口，屏蔽平台相机框架差异：
+
+```cpp
+namespace tsl::vision {
+
+enum class LensType { kUnknown, k1x, k0_5x };
+enum class CommandType { kNone, kLeftTurn, kRightTurn, kStraight, kCancel };
+enum class GeoState { kOutOfFence, kInFence, kGarageInherited, kGpsLostUnverified };
+
+struct FrameInput {
+    int64_t timestamp_ms;
+    int width;
+    int height;
+    const uint8_t* gray_data;   // 灰度图指针（或 Y 平面）
+    int stride;
+    LensType lens;
+    bool lens_verified;         // 当前镜头倍率是否有已验路线样本
+    bool gps_valid;
+    double lat;
+    double lon;
+    float gps_accuracy_m;
+};
+
+struct DecisionOutput {
+    CommandType command;
+    GeoState geo_state;
+    float confidence;           // 0.0 ~ 1.0
+    int matched_frames;
+    int lead_time_ms;
+    std::string route_id;
+    std::string route_version;
+    std::string approach;
+    std::string landmark_id;
+    std::string suppress_reason; // 非 NONE 时为空；静默时记录拦截原因供日志审计
+};
+
+class VisionNavigator {
+public:
+    bool LoadVerifiedRoutePack(const std::string& pack_dir);
+    DecisionOutput ProcessFrame(const FrameInput& frame);
+    void ResetSession();
+};
+
+} // namespace tsl::vision
+```
+
+### 4.2 多级匹配流水线（Phase 1 主线）
+
+1. **前置闸门（Pre-Gate）**：检查 `lens_verified == true` 与地理状态；若镜头未验证或在围栏外且无已继承地库上下文，**直接返回 `kNone`（静默）**，跳过后续视觉计算以省电降延迟。
+2. **地理先筛（Geo Fence Filter）**：地面有有效 GPS 时，仅激活当前位置所落入围栏关联的候选路线与对应来向模板库。
+3. **特征提取与几何校验（ORB + Homography）**：提取当前帧降采样图像（如 `640x360` 灰度）的 ORB 特征点，与候选路线当前期望窗口内的关键帧进行 KNN + Ratio Test 匹配，再通过 RANSAC Homography 内点率过滤误匹配（若贴有兜底 AprilTag，则优先校验 Tag ID 与尺度一致性）。
+4. **序列一致性窗口确认（OpenSeqSLAM2 思想）**：单帧高分不允许直接触发！要求在滑动时间窗口内 **连续 $N$ 帧（例如 $N \ge 4 \sim 6$ 帧）单调递增命中同一路线的顺序地标序列**（如 `入口 -> 闸机 -> 坡道 -> B2_A12`）。若命中序列呈逆序（如 `东门 -> 入口`），判定为**来向不匹配**，立即拦截。
+5. **地库 GPS 失锁继承机制**：当且仅当在地面围栏内**已经完成入口视觉确认**，随后 GPS 信号丢失（进入坡道/地库）时，状态机切入 `kGarageInherited`，保留该已验证路线并在设定超时窗口内（如 90 秒）继续依靠连续地标匹配触发入库提示；若在地库未知点直接冷启动且无入口确认历史，状态为 `kGpsLostUnverified`，强制静默。
+
+### 4.3 核心状态机流转图
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE_SILENT : 启动 / 围栏外 / 镜头未验
+
+    IDLE_SILENT --> SEARCHING_CANDIDATE : 进入授权GPS围栏 && 镜头已验
+    IDLE_SILENT --> IDLE_SILENT : 地库冷启动(GPS不可用且无入口历史) -> 静默
+
+    SEARCHING_CANDIDATE --> IDLE_SILENT : 离开围栏 / 切换未验镜头
+    SEARCHING_CANDIDATE --> IDLE_SILENT : 检测到地标反序(来向不匹配) -> 静默
+    SEARCHING_CANDIDATE --> ROUTE_CONFIRMED : 连续N帧正向命中入口序列
+
+    ROUTE_CONFIRMED --> GARAGE_INHERITED : 进库GPS失锁(继承当前已验路线)
+    ROUTE_CONFIRMED --> TRIGGER_ALLOWED : 到达标注提前量窗口 && 无多路冲突
+    GARAGE_INHERITED --> TRIGGER_ALLOWED : 连续地标续接命中提示点
+    GARAGE_INHERITED --> IDLE_SILENT : 视觉失锁超时 / 多路置信冲突 -> 静默
+
+    TRIGGER_ALLOWED --> COOLDOWN_SILENT : 输出指令(TTS/HUD/Webhook/ESP32)
+    COOLDOWN_SILENT --> SEARCHING_CANDIDATE : 冷却结束(8~15s) / 离开当前路口
+```
+
+---
+
+## 5. 开源「录制 → 标注 → 训练 → 端侧部署」闭环
+
+当 Phase 1 的免训练 ORB 方案在暗光地库、雨夜或强逆光下出现漏报时，按以下流水线平滑升级模型能力，无需推翻状态机与接口契约：
+
+| 环节 | 工具 / 开源项目 | 输入与产出 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **1. 采集与初标** | Android App (`recorder`) | `video.mp4` + `telemetry.jsonl` + `labels.candidate.json` | 实车固定机位录制，停车后完成基础时序打标 |
+| **2. 深度帧标注** | **CVAT** / **Label Studio** (`tools/export_cvat/`) | 地标 Bounding Box、入口起止区间、困难工况标签 | PC 端对漏报/暗光片段补充框选柱号、闸机、灯牌 |
+| **3. 全局 VPR 训练** | **OpenVPRLab** (`EigenPlaces` / `MixVPR` / `MegaLoc`) | 紧凑全局描述子模型（`.onnx` / `.tflite` / `.rknn`） | 用于跨昼夜候选帧粗检索，替代纯手工阈值 |
+| **4. 轻量局部匹配** | **XFeat** (`XFeat-ONNX`) | 固定分辨率特征提取 `.onnx`（64 维描述子） | Android 端用 ONNX Runtime Mobile + NNAPI 替代 ORB |
+| **5. 特定地标检测** | **Ultralytics YOLO** + **esp-detection** | `.tflite` / `.rknn` / `.espdl` (INT8) | 专门识别固定车库编号、特定指示牌或 AprilTag 兜底 |
+| **6. 盲测回归** | `tools/replay_eval/` | 误报、漏报、提前量、延迟报表 | 任何模型更新必须在独立盲测集跑赢旧版才允许上车 |
+
+---
+
+## 6. 跨平台硬件迁移边界
+
+| 组件 / 资产 | Android (Phase 1) | Android + ESP32-CAN (Phase 2) | ESP32-P4 (Phase 2 评估) | RV1106 / RK3568 / 开源行车记录仪 (Phase 3) |
+| :--- | :--- | :--- | :--- | :--- |
+| **路线包与盲测视频** | 原生生成 | **100% 复用** | **100% 复用** | **100% 复用** |
+| **地理围栏与序列状态机** | `vision-core` (C++17/JNI) | `vision-core` (C++17/JNI) | 复用核心状态机规则（裁剪重特征） | **100% 复用**（Linux C++ / Android JNI） |
+| **特征/视觉推理后端** | OpenCV ORB / ONNX Runtime (NNAPI) | 同 Phase 1 | **ESP-DL (.espdl) + ESP-VISION** (YOLO INT8 / AprilTag) | **RKNN** (`librknn_api`) / OpenCV |
+| **外部指令输出** | TTS / HUD / Webhook / WS | 新增 USB-CDC / BLE 13B 帧 | UART / USB / BLE 13B 帧对接 CAN 桥 | 同 Phase 2 + 本地继电器/串口记录仪框架（参考 Pi-Videoreg） |

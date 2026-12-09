@@ -1,0 +1,39 @@
+{
+  "catalog_name": "COCO_80_Road_And_Common_Objects",
+  "version": "1.0",
+  "classes": [
+    {"id": 0, "en": "person", "zh": "行人", "is_road_core": true, "default_command": "NONE"},
+    {"id": 1, "en": "bicycle", "zh": "自行车", "is_road_core": true, "default_command": "NONE"},
+    {"id": 2, "en": "car", "zh": "小汽车", "is_road_core": true, "default_command": "NONE"},
+    {"id": 3, "en": "motorcycle", "zh": "摩托车/电瓶车", "is_road_core": true, "default_command": "NONE"},
+    {"id": 4, "en": "airplane", "zh": "飞机", "is_road_core": false, "default_command": "NONE"},
+    {"id": 5, "en": "bus", "zh": "公交车/大巴", "is_road_core": true, "default_command": "NONE"},
+    {"id": 6, "en": "train", "zh": "列车", "is_road_core": false, "default_command": "NONE"},
+    {"id": 7, "en": "truck", "zh": "货车", "is_road_core": true, "default_command": "NONE"},
+    {"id": 8, "en": "boat", "zh": "船只", "is_road_core": false, "default_command": "NONE"},
+    {"id": 9, "en": "traffic light", "zh": "红绿灯", "is_road_core": true, "default_command": "NONE"},
+    {"id": 10, "en": "fire hydrant", "zh": "消防栓", "is_road_core": true, "default_command": "NONE"},
+    {"id": 11, "en": "stop sign", "zh": "停车让行牌", "is_road_core": true, "default_command": "NONE"},
+    {"id": 12, "en": "parking meter", "zh": "咪表/缴费机", "is_road_core": true, "default_command": "NONE"},
+    {"id": 13, "en": "bench", "zh": "路边长椅", "is_road_core": true, "default_command": "NONE"},
+    {"id": 14, "en": "bird", "zh": "飞鸟", "is_road_core": false, "default_command": "NONE"},
+    {"id": 15, "en": "cat", "zh": "猫", "is_road_core": true, "default_command": "NONE"},
+    {"id": 16, "en": "dog", "zh": "狗", "is_road_core": true, "default_command": "NONE"},
+    {"id": 24, "en": "backpack", "zh": "背包", "is_road_core": false, "default_command": "NONE"},
+    {"id": 25, "en": "umbrella", "zh": "雨伞", "is_road_core": false, "default_command": "NONE"},
+    {"id": 56, "en": "chair", "zh": "座椅", "is_road_core": false, "default_command": "NONE"},
+    {"id": 60, "en": "dining table", "zh": "桌面", "is_road_core": false, "default_command": "NONE"},
+    {"id": 62, "en": "tv", "zh": "显示屏/诱导屏", "is_road_core": false, "default_command": "NONE"},
+    {"id": 63, "en": "laptop", "zh": "笔记本电脑", "is_road_core": false, "default_command": "NONE"},
+    {"id": 67, "en": "cell phone", "zh": "手机", "is_road_core": false, "default_command": "NONE"}
+  ],
+  "custom_road_extensions": [
+    {"en": "turn_left_sign", "zh": "左转指示牌", "is_road_core": true, "default_command": "LEFT_TURN"},
+    {"en": "turn_right_sign", "zh": "右转指示牌", "is_road_core": true, "default_command": "RIGHT_TURN"},
+    {"en": "straight_sign", "zh": "直行指示牌", "is_road_core": true, "default_command": "STRAIGHT"},
+    {"en": "garage_gate", "zh": "地库/小区闸机", "is_road_core": true, "default_command": "NONE"},
+    {"en": "garage_pillar", "zh": "地库柱号标识", "is_road_core": true, "default_command": "NONE"},
+    {"en": "traffic_cone", "zh": "施工锥桶", "is_road_core": true, "default_command": "NONE"},
+    {"en": "crosswalk", "zh": "斑马线", "is_road_core": true, "default_command": "NONE"}
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tsl-fsd-visionlab.local/protocol/command-schema.json",
+  "title": "NavigationCommandEvent",
+  "description": "Tsl-FSD-VisionLab 标准化视觉导航转向指令事件契约，供 HTTP Webhook、WebSocket、MQTT 及外部调试台消费。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "seq",
+    "timestamp_ms",
+    "route_id",
+    "route_version",
+    "approach",
+    "lens",
+    "command",
+    "confidence",
+    "matched_frames",
+    "lead_time_ms",
+    "dry_run"
+  ],
+  "properties": {
+    "protocol_version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "指令协议版本号，当前固定为 1.0。"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "单调递增序列号，用于接收端去重、乱序丢弃与幂等校验。"
+    },
+    "timestamp_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "指令生成时的 UTC Unix 毫秒时间戳。"
+    },
+    "route_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-zA-Z0-9._-]+$",
+      "description": "已匹配路线唯一标识符，例如 company_b2_east。"
+    },
+    "route_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "当前生效的路线版本标签（必须为经过独立盲测发布的 verified 版本，如 v1.2-verified）。"
+    },
+    "approach": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "验证通过的来向标识，如 south_to_north 或 garage_entry。"
+    },
+    "lens": {
+      "type": "string",
+      "enum": [
+        "1x",
+        "0.5x"
+      ],
+      "description": "当前取帧镜头倍率。未经过独立样本验证的镜头禁止输出非 NONE 指令。"
+    },
+    "command": {
+      "type": "string",
+      "enum": [
+        "LEFT_TURN",
+        "RIGHT_TURN",
+        "STRAIGHT",
+        "CANCEL",
+        "NONE"
+      ],
+      "description": "标准化导航/转向语义指令；认不准、逆向、围栏外或未验证镜头一律不得输出转向指令。"
+    },
+    "command_code": {
+      "type": "string",
+      "enum": [
+        "L",
+        "R",
+        "S",
+        "C",
+        "N"
+      ],
+      "description": "指令单字符短码映射：L=LEFT_TURN, R=RIGHT_TURN, S=STRAIGHT, C=CANCEL, N=NONE。"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "description": "序列匹配综合置信度（0.0 ~ 1.0）。"
+    },
+    "matched_frames": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "连续确认命中的有效关键帧数量。"
+    },
+    "lead_time_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "预计距离实际转向路口/动作点的提前量（毫秒）。"
+    },
+    "dry_run": {
+      "type": "boolean",
+      "default": true,
+      "description": "安全模拟标志位；为 true 时仅用于语音/HUD/日志与调试，下游 ESP32-CAN 桥接板严禁向车辆 CAN 总线发包。"
+    },
+    "geo_state": {
+      "type": "string",
+      "enum": [
+        "OUT_OF_FENCE",
+        "IN_FENCE",
+        "GARAGE_INHERITED",
+        "INDOOR_BEACON_FENCE",
+        "GPS_LOST_UNVERIFIED"
+      ],
+      "description": "可选：地理围栏与定位状态机快照。"
+    },
+    "landmark_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "可选：触发本次判定的核心地标或 AprilTag 编号，例如 B2_A12。"
+    },
+    "latency_ms": {
+      "type": "number",
+      "minimum": 0.0,
+      "description": "可选：从相机帧捕获到输出本条指令的端侧处理延迟（毫秒）。"
+    },
+    "source_device": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "可选：产生该指令的端侧设备标识，例如 android-pixel8 / esp32-p4 / rk3568。"
+    }
+  },
+  "examples": [
+    {
+      "protocol_version": "1.0",
+      "seq": 1024,
+      "timestamp_ms": 1765267200123,
+      "route_id": "company_b2_east",
+      "route_version": "v1.2-verified",
+      "approach": "south_to_north",
+      "lens": "1x",
+      "command": "LEFT_TURN",
+      "command_code": "L",
+      "confidence": 0.94,
+      "matched_frames": 6,
+      "lead_time_ms": 2500,
+      "dry_run": true,
+      "geo_state": "IN_FENCE",
+      "landmark_id": "east_gate_b2",
+      "latency_ms": 24.6,
+      "source_device": "android-primary"
+    }
+  ]
+}

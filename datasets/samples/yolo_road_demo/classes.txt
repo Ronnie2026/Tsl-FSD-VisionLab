@@ -1,0 +1,10 @@
+car
+traffic light
+person
+i5
+i6
+i4
+garage_gate
+garage_pillar
+stop sign
+traffic_cone
