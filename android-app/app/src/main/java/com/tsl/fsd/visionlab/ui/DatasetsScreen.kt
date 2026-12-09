@@ -30,12 +30,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,27 +156,31 @@ fun DatasetsScreen(container: AppContainer) {
             // 顶部栏：新建数据集 + 扫码导入 PC 预标注
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("数据集管理 (${datasets.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("新建名称、录制视频、标定转向点并保存", color = TextSecondary, fontSize = 11.sp)
                 }
-                Button(onClick = { draft = DatasetDraft() }) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                Button(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    onClick = { draft = DatasetDraft() }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新建数据集")
+                    Text("新建数据集", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
             OutlinedButton(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 onClick = { showQrScanner = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("扫码导入 PC 预标注并新建数据集", fontSize = 12.sp)
+                Text("扫码导入 PC 预标注并新建数据集", fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
 
             if (datasets.isEmpty()) {
@@ -504,20 +510,22 @@ private fun DatasetEditorView(
                 Text("2. 录制或导入视频", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = { showRecorderDialog = true },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.FiberManualRecord, contentDescription = null)
+                        Icon(Icons.Default.FiberManualRecord, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("录制视频", fontSize = 12.sp)
+                        Text("录制视频", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = { videoPicker.launch(arrayOf("video/*")) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.VideoFile, contentDescription = null)
+                        Icon(Icons.Default.VideoFile, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("选已有视频", fontSize = 12.sp)
+                        Text("选已有视频", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 Text(
@@ -541,14 +549,23 @@ private fun DatasetEditorView(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("3. 标定视频关键点 (${labels.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    OutlinedButton(onClick = { jsonPicker.launch("application/json") }) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Text(
+                        text = "3. 标定视频关键点 (${labels.size})",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        onClick = { jsonPicker.launch("application/json") }
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("导入 JSON", fontSize = 11.sp)
+                        Text("导入 JSON", fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -592,16 +609,18 @@ private fun DatasetEditorView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             onClick = { sliderSec = (sliderSec - 0.5f).coerceIn(0f, durationSec) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("-0.5s 微调", fontSize = 11.sp)
+                            Text("-0.5s 微调", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             onClick = { sliderSec = (sliderSec + 0.5f).coerceIn(0f, durationSec) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("+0.5s 微调", fontSize = 11.sp)
+                            Text("+0.5s 微调", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -665,20 +684,23 @@ private fun DatasetEditorView(
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "@ ${"%.1f".format(entry.videoSeconds ?: 0.0)}s · ${entry.direction} ${if (entry.landmarkNote.isNotBlank()) "· ${entry.landmarkNote}" else ""}",
+                                        text = "@ ${"%.1f".format(entry.videoSeconds ?: 0.0)}s · ${entry.direction}${if (entry.landmarkNote.isNotBlank()) " · ${entry.landmarkNote}" else ""}",
                                         color = TextPrimary,
                                         fontSize = 12.sp,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    IconButton(onClick = {
-                                        labels = labels.toMutableList().apply { removeAt(idx) }
-                                        needReextract = true
-                                    }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "删除标定", tint = DangerRed)
+                                    IconButton(
+                                        modifier = Modifier.size(36.dp),
+                                        onClick = {
+                                            labels = labels.toMutableList().apply { removeAt(idx) }
+                                            needReextract = true
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "删除标定", tint = DangerRed, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }

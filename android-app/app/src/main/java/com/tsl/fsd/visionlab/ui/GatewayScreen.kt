@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -296,22 +299,40 @@ fun GatewayScreen(container: AppContainer) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { container.dispatcher.connectWebSocket() }) { Text("连接 WS", fontSize = 12.sp) }
-                        OutlinedButton(onClick = { container.dispatcher.disconnectWebSocket() }) { Text("断开", fontSize = 12.sp) }
-                        Button(onClick = {
-                            container.dispatcher.dispatch(
-                                command = CommandType.LEFT_TURN,
-                                routeId = "manual_test",
-                                routeVersion = "v1.0",
-                                approach = "manual",
-                                lens = lens,
-                                confidence = 0.95,
-                                matchedFrames = 4,
-                                leadTimeMs = 2500,
-                                geoState = GeoState.IN_FENCE
-                            )
-                        }) { Text("测试外发 L", fontSize = 12.sp) }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Button(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = { container.dispatcher.connectWebSocket() }
+                        ) {
+                            Text("连接 WS", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = { container.dispatcher.disconnectWebSocket() }
+                        ) {
+                            Text("断开", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = {
+                                container.dispatcher.dispatch(
+                                    command = CommandType.LEFT_TURN,
+                                    routeId = "manual_test",
+                                    routeVersion = "v1.0",
+                                    approach = "manual",
+                                    lens = lens,
+                                    confidence = 0.95,
+                                    matchedFrames = 4,
+                                    leadTimeMs = 2500,
+                                    geoState = GeoState.IN_FENCE
+                                )
+                            }
+                        ) {
+                            Text("测试外发 L", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
                     }
 
                     Text("ESP32 13B 帧：$esp32Hex", color = TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
@@ -335,35 +356,38 @@ fun GatewayScreen(container: AppContainer) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("2. 信标搜索与分组管理", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text("先建信标分组并搜索加入周边 Wi-Fi/BLE，再到「场景」中关联", color = TextSecondary, fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = {
-                        val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        val hasBle = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
-                        if (hasLoc && hasBle) {
-                            container.startAllSensors()
-                            Toast.makeText(context, "已触发信标扫描刷新", Toast.LENGTH_SHORT).show()
-                        } else {
-                            val perms = mutableListOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                perms += Manifest.permission.BLUETOOTH_SCAN
-                                perms += Manifest.permission.BLUETOOTH_CONNECT
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        onClick = {
+                            val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            val hasBle = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                            if (hasLoc && hasBle) {
+                                container.startAllSensors()
+                                Toast.makeText(context, "已触发信标扫描刷新", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val perms = mutableListOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    perms += Manifest.permission.BLUETOOTH_SCAN
+                                    perms += Manifest.permission.BLUETOOTH_CONNECT
+                                }
+                                sensorPermLauncher.launch(perms.toTypedArray())
                             }
-                            sensorPermLauncher.launch(perms.toTypedArray())
                         }
-                    }) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("搜索信标", fontSize = 12.sp)
+                        Text("搜索信标", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -376,12 +400,16 @@ fun GatewayScreen(container: AppContainer) {
                     OutlinedTextField(
                         value = newGroupName,
                         onValueChange = { newGroupName = it },
-                        label = { Text("新建信标分组名（如：公司B2通道）") },
+                        label = { Text("新建信标分组名（如：公司B2）") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
                         enabled = newGroupName.trim().isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .height(50.dp),
                         onClick = {
                             val created = container.createBeaconGroup(newGroupName.trim())
                             activeGroupId = created.groupId
@@ -389,8 +417,9 @@ fun GatewayScreen(container: AppContainer) {
                             Toast.makeText(context, "已新建分组「${created.name}」", Toast.LENGTH_SHORT).show()
                         }
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Text("新建", fontSize = 12.sp)
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("新建", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -504,26 +533,25 @@ fun GatewayScreen(container: AppContainer) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "周边扫描结果：Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${indoorScan.status})",
                         color = TextSecondary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f)
+                        fontSize = 11.sp
                     )
                     if (activeGroup != null && scannedAll.isNotEmpty()) {
-                        OutlinedButton(onClick = {
-                            val top3 = scannedAll.take(3)
-                            val wifiSet = top3.filter { it.type == BeaconType.WIFI }.map { it.id }.toSet()
-                            val bleSet = top3.filter { it.type == BeaconType.BLE }.map { it.id }.toSet()
-                            container.addBeaconsToGroup(activeGroup.groupId, wifiSet, bleSet)
-                            Toast.makeText(context, "已将前 ${top3.size} 个强信号加入「${activeGroup.name}」", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("一键加前3强信号", fontSize = 11.sp)
+                        OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = {
+                                val top3 = scannedAll.take(3)
+                                val wifiSet = top3.filter { it.type == BeaconType.WIFI }.map { it.id }.toSet()
+                                val bleSet = top3.filter { it.type == BeaconType.BLE }.map { it.id }.toSet()
+                                container.addBeaconsToGroup(activeGroup.groupId, wifiSet, bleSet)
+                                Toast.makeText(context, "已将前 ${top3.size} 个强信号加入「${activeGroup.name}」", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("一键将前 3 个强信号加入「${activeGroup.name}」", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -571,6 +599,7 @@ fun GatewayScreen(container: AppContainer) {
                                     if (activeGroup != null) {
                                         OutlinedButton(
                                             enabled = !alreadyIn,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             onClick = {
                                                 if (sig.type == BeaconType.WIFI) {
                                                     container.addBeaconsToGroup(activeGroup.groupId, setOf(cleanId), emptySet())
@@ -579,7 +608,12 @@ fun GatewayScreen(container: AppContainer) {
                                                 }
                                             }
                                         ) {
-                                            Text(if (alreadyIn) "已在组内" else "+ 加入", fontSize = 11.sp)
+                                            Text(
+                                                text = if (alreadyIn) "已在组内" else "+ 加入",
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
@@ -810,10 +844,15 @@ private fun ActivationToggleRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(title, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = onPreview) { Text("试听", fontSize = 11.sp) }
+        OutlinedButton(
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            onClick = onPreview
+        ) {
+            Text("试听", fontSize = 11.sp, maxLines = 1, softWrap = false)
+        }
         Switch(checked = checked, onCheckedChange = onToggle)
     }
 }

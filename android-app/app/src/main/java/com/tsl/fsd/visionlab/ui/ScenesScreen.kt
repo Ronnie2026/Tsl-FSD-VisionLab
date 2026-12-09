@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -88,17 +90,20 @@ fun ScenesScreen(container: AppContainer) {
         // 顶部栏
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("场景编排 (${scenes.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text("每个场景可关联信标分组与多个标定数据集", color = TextSecondary, fontSize = 11.sp)
             }
-            Button(onClick = { showCreateDialog = true }) {
-                Icon(Icons.Default.Add, contentDescription = null)
+            Button(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                onClick = { showCreateDialog = true }
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("新建场景")
+                Text("新建场景", fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
         }
 
@@ -166,17 +171,16 @@ fun ScenesScreen(container: AppContainer) {
                         border = BorderStroke(1.dp, BorderLine),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = AccentCyan)
+                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
                                 Text(
                                     text = if (geoFence != null) {
                                         "GPS 围栏 R=${geoFence.radiusMeters.toInt()}m$gpsDistanceText"
@@ -184,21 +188,34 @@ fun ScenesScreen(container: AppContainer) {
                                         "未设场景 GPS 围栏（使用数据集默认或信标）"
                                     },
                                     color = TextSecondary,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                            TextButton(onClick = {
-                                if (container.updateSceneGeoFenceToCurrentGps(scene.sceneId)) {
-                                    Toast.makeText(context, "已绑定当前 GPS 为「${scene.name}」围栏中心", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "当前无有效新鲜 GPS 信号，请在室外定位后重试", Toast.LENGTH_SHORT).show()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = {
+                                        if (container.updateSceneGeoFenceToCurrentGps(scene.sceneId)) {
+                                            Toast.makeText(context, "已绑定当前 GPS 为「${scene.name}」围栏中心", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "当前无有效新鲜 GPS 信号，请在室外定位后重试", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                ) {
+                                    Text("设为当前位置", fontSize = 11.sp, maxLines = 1, softWrap = false)
                                 }
-                            }) {
-                                Text("设为当前位置", fontSize = 11.sp)
-                            }
-                            if (geoFence != null) {
-                                TextButton(onClick = { container.clearSceneGeoFence(scene.sceneId) }) {
-                                    Text("清除", fontSize = 11.sp, color = DangerRed)
+                                if (geoFence != null) {
+                                    TextButton(
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        onClick = { container.clearSceneGeoFence(scene.sceneId) }
+                                    ) {
+                                        Text("清除围栏", fontSize = 11.sp, color = DangerRed, maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
                         }
@@ -214,15 +231,27 @@ fun ScenesScreen(container: AppContainer) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.Sensors, contentDescription = null, tint = AccentCyan)
-                                    Text("2.1 关联辅助定位信标", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Sensors, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                                    Text("2.1 关联辅助定位信标", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
                                 }
-                                OutlinedButton(onClick = { beaconPickerScene = scene }) {
-                                    Text(if (boundGroups.isEmpty()) "+ 关联信标分组" else "编辑关联(${boundGroups.size})", fontSize = 11.sp)
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = { beaconPickerScene = scene }
+                                ) {
+                                    Text(
+                                        text = if (boundGroups.isEmpty()) "+ 关联分组" else "编辑(${boundGroups.size})",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                             if (boundGroups.isEmpty() && scene.indoorFence.isEmpty()) {
@@ -272,15 +301,27 @@ fun ScenesScreen(container: AppContainer) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = AccentCyan)
-                                    Text("2.2 加入标定数据集", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                                    Text("2.2 加入标定数据集", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
                                 }
-                                OutlinedButton(onClick = { datasetPickerScene = scene }) {
-                                    Text(if (boundDatasets.isEmpty()) "+ 加入数据集" else "管理数据集(${boundDatasets.size})", fontSize = 11.sp)
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = { datasetPickerScene = scene }
+                                ) {
+                                    Text(
+                                        text = if (boundDatasets.isEmpty()) "+ 加入" else "管理(${boundDatasets.size})",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                             if (boundDatasets.isEmpty()) {

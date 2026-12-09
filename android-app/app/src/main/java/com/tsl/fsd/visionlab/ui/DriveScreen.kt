@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,7 +49,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,15 +66,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
 import com.tsl.fsd.visionlab.SimScenario
+import com.tsl.fsd.visionlab.engine.DecisionOutput
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
+import com.tsl.fsd.visionlab.model.GatewayConfig
 import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.sensor.GpsSnapshot
+import com.tsl.fsd.visionlab.sensor.IndoorScanSnapshot
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
@@ -85,7 +90,6 @@ import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 import com.tsl.fsd.visionlab.ui.theme.WarnAmberBg
 import java.util.concurrent.Executors
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DriveScreen(
     container: AppContainer,
@@ -248,7 +252,7 @@ fun DriveScreen(
                             }
                             permLauncher.launch(perms.toTypedArray())
                         }) {
-                            Text("一键授权开启检测")
+                            Text("一键授权开启检测", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -266,6 +270,8 @@ fun DriveScreen(
                         text = "${selectedLens.wireName} · ${decision.geoState.labelZh} · ${lastMatchedPackLabel ?: "待匹配"}",
                         color = TextPrimary,
                         fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
@@ -309,201 +315,10 @@ fun DriveScreen(
                                     text = "${decision.routeId} · ${decision.approach} · ${(decision.confidence * 100).toInt()}%",
                                     color = hudBorder,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    val controlsAndStatusPanel: @Composable (Modifier) -> Unit = { panelModifier ->
-        Column(
-            modifier = panelModifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // 顶部实时 HUD 状态卡
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardDark),
-                border = BorderStroke(1.dp, BorderLine),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (detectionEnabled) "实时视频识别 · 运行中（常亮）" else "实时视频识别 · 已暂停",
-                            color = if (detectionEnabled) AccentCyan else WarnAmber,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "启用场景 $activeSceneCount 个 · 关联数据集 $boundDatasetCount 个 · 已保存共 ${orbPacks.size} 个",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Surface(
-                        color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentGreenBg else WarnAmberBg,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber
-                        )
-                    ) {
-                        val badgeText = when {
-                            !gatewayCfg.externalDispatchEnabled -> "语音验证"
-                            gatewayCfg.dryRun -> "互通·模拟"
-                            else -> "指令外发"
-                        }
-                        Text(
-                            text = badgeText,
-                            color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            // 快捷控制栏：倍率 + 纯视觉测试 + 暂停/恢复检测
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = selectedLens == LensType.LENS_1X,
-                    onClick = { container.setLens(LensType.LENS_1X) },
-                    label = { Text("1×") }
-                )
-                FilterChip(
-                    selected = selectedLens == LensType.LENS_0_5X,
-                    onClick = { container.setLens(LensType.LENS_0_5X) },
-                    label = { Text("0.5×") }
-                )
-                FilterChip(
-                    selected = indoorMode,
-                    onClick = { container.setIndoorVisualTestMode(!indoorMode) },
-                    label = { Text("纯视觉", fontSize = 12.sp) }
-                )
-                Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { container.setDetectionEnabled(!detectionEnabled) }) {
-                    Icon(
-                        imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = null
-                    )
-                    Text(if (detectionEnabled) "暂停" else "检测", fontSize = 12.sp)
-                }
-            }
-
-            // 状态提示条（无关联数据集时直接提供「去关联」入口）
-            val active = decision.command != CommandType.NONE
-            Surface(
-                color = CardDark,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, BorderLine),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (active) {
-                                "✓ ${decision.command.ttsText} (${decision.routeId} · ${decision.approach})"
-                            } else {
-                                "状态：${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}"
-                            },
-                            color = if (active) AccentCyan else TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (boundDatasetCount == 0) {
-                            TextButton(onClick = onNavigateToScenes) {
-                                Text("去场景页关联 →", fontSize = 11.sp, color = AccentCyan)
-                            }
-                        }
-                    }
-                    Text(
-                        text = lastOrbStats,
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            // 默认折叠的离线仿真验证
-            Card(
-                colors = CardDefaults.cardColors(containerColor = CardDark),
-                border = BorderStroke(1.dp, BorderLine),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showDebug = !showDebug },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (showDebug) "▾ 收起传感器与离线仿真" else "▸ 传感器与离线仿真验证",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "ORB:${if (orbReady) "OK" else "NO"}",
-                            color = if (orbReady) AccentCyan else WarnAmber,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    if (showDebug) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("跳过围栏直接纯视觉识别（室内桌面测试）", color = TextPrimary, fontSize = 12.sp)
-                            Switch(
-                                checked = indoorMode,
-                                onCheckedChange = { container.setIndoorVisualTestMode(it) }
-                            )
-                        }
-                        Text(
-                            text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                        Text("离线状态机仿真步进：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SimScenario.values().forEach { sc ->
-                                FilterChip(
-                                    selected = simScenario == sc,
-                                    onClick = { container.selectSimScenario(sc) },
-                                    label = { Text(sc.label.substringBefore(" ·"), fontSize = 11.sp) }
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { container.stepSimulation() }) {
-                                Text("前进一步 ($simStep)", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = { container.resetSimulation() }) {
-                                Text("重置", fontSize = 12.sp)
                             }
                         }
                     }
@@ -524,11 +339,35 @@ fun DriveScreen(
                     .weight(1.15f)
                     .fillMaxHeight()
             )
-            controlsAndStatusPanel(
-                Modifier
+            Column(
+                modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-            )
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DriveStatusAndControls(
+                    container = container,
+                    detectionEnabled = detectionEnabled,
+                    activeSceneCount = activeSceneCount,
+                    boundDatasetCount = boundDatasetCount,
+                    totalDatasets = orbPacks.size,
+                    gatewayCfg = gatewayCfg,
+                    selectedLens = selectedLens,
+                    indoorMode = indoorMode,
+                    decision = decision,
+                    lastOrbStats = lastOrbStats,
+                    orbReady = orbReady,
+                    gps = gps,
+                    indoorScan = indoorScan,
+                    matchedBeacon = matchedBeacon,
+                    simScenario = simScenario,
+                    simStep = simStep,
+                    showDebug = showDebug,
+                    onToggleDebug = { showDebug = !showDebug },
+                    onNavigateToScenes = onNavigateToScenes
+                )
+            }
         }
     } else {
         Column(
@@ -543,187 +382,266 @@ fun DriveScreen(
                     .fillMaxWidth()
                     .height(310.dp)
             )
-            // 竖屏下外层已有 verticalScroll，内部面板不再嵌套滚动
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    border = BorderStroke(1.dp, BorderLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            DriveStatusAndControls(
+                container = container,
+                detectionEnabled = detectionEnabled,
+                activeSceneCount = activeSceneCount,
+                boundDatasetCount = boundDatasetCount,
+                totalDatasets = orbPacks.size,
+                gatewayCfg = gatewayCfg,
+                selectedLens = selectedLens,
+                indoorMode = indoorMode,
+                decision = decision,
+                lastOrbStats = lastOrbStats,
+                orbReady = orbReady,
+                gps = gps,
+                indoorScan = indoorScan,
+                matchedBeacon = matchedBeacon,
+                simScenario = simScenario,
+                simStep = simStep,
+                showDebug = showDebug,
+                onToggleDebug = { showDebug = !showDebug },
+                onNavigateToScenes = onNavigateToScenes
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DriveStatusAndControls(
+    container: AppContainer,
+    detectionEnabled: Boolean,
+    activeSceneCount: Int,
+    boundDatasetCount: Int,
+    totalDatasets: Int,
+    gatewayCfg: GatewayConfig,
+    selectedLens: LensType,
+    indoorMode: Boolean,
+    decision: DecisionOutput,
+    lastOrbStats: String,
+    orbReady: Boolean,
+    gps: GpsSnapshot,
+    indoorScan: IndoorScanSnapshot,
+    matchedBeacon: String?,
+    simScenario: SimScenario,
+    simStep: Int,
+    showDebug: Boolean,
+    onToggleDebug: () -> Unit,
+    onNavigateToScenes: () -> Unit
+) {
+    // 顶部实时 HUD 状态卡
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardDark),
+        border = BorderStroke(1.dp, BorderLine),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (detectionEnabled) "实时视频识别 · 运行中（常亮）" else "实时视频识别 · 已暂停",
+                    color = if (detectionEnabled) AccentCyan else WarnAmber,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "启用场景 $activeSceneCount 个 · 关联数据集 $boundDatasetCount 个 · 共 $totalDatasets 个",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentGreenBg else WarnAmberBg,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber
+                )
+            ) {
+                val badgeText = when {
+                    !gatewayCfg.externalDispatchEnabled -> "语音验证"
+                    gatewayCfg.dryRun -> "互通·模拟"
+                    else -> "指令外发"
+                }
+                Text(
+                    text = badgeText,
+                    color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+
+    // 快捷控制栏：倍率 + 纯视觉测试 + 暂停/恢复检测
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FilterChip(
+            selected = selectedLens == LensType.LENS_1X,
+            onClick = { container.setLens(LensType.LENS_1X) },
+            label = { Text("1×", maxLines = 1, softWrap = false) }
+        )
+        FilterChip(
+            selected = selectedLens == LensType.LENS_0_5X,
+            onClick = { container.setLens(LensType.LENS_0_5X) },
+            label = { Text("0.5×", maxLines = 1, softWrap = false) }
+        )
+        FilterChip(
+            selected = indoorMode,
+            onClick = { container.setIndoorVisualTestMode(!indoorMode) },
+            label = { Text("纯视觉", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+        )
+        Spacer(Modifier.weight(1f))
+        OutlinedButton(
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            onClick = { container.setDetectionEnabled(!detectionEnabled) }
+        ) {
+            Icon(
+                imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = if (detectionEnabled) "暂停" else "开启",
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+
+    // 状态提示条（无关联数据集时提供紧凑直达按钮）
+    val active = decision.command != CommandType.NONE
+    Surface(
+        color = CardDark,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, BorderLine),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (active) {
+                        "✓ ${decision.command.ttsText} (${decision.routeId} · ${decision.approach})"
+                    } else {
+                        "状态：${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}"
+                    },
+                    color = if (active) AccentCyan else TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (boundDatasetCount == 0) {
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        onClick = onNavigateToScenes
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (detectionEnabled) "实时视频识别 · 运行中（常亮）" else "实时视频识别 · 已暂停",
-                                color = if (detectionEnabled) AccentCyan else WarnAmber,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "启用场景 $activeSceneCount 个 · 关联数据集 $boundDatasetCount 个 · 已保存共 ${orbPacks.size} 个",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Surface(
-                            color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentGreenBg else WarnAmberBg,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber
-                            )
-                        ) {
-                            val badgeText = when {
-                                !gatewayCfg.externalDispatchEnabled -> "语音验证"
-                                gatewayCfg.dryRun -> "互通·模拟"
-                                else -> "指令外发"
-                            }
-                            Text(
-                                text = badgeText,
-                                color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text("去场景页关联 →", fontSize = 11.sp, maxLines = 1, softWrap = false, color = AccentCyan)
                     }
                 }
+            }
+            Text(
+                text = lastOrbStats,
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+        }
+    }
 
+    // 默认折叠的离线仿真验证
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardDark),
+        border = BorderStroke(1.dp, BorderLine),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleDebug() },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (showDebug) "▾ 收起传感器与离线仿真" else "▸ 传感器与离线仿真验证",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "ORB:${if (orbReady) "OK" else "NO"}",
+                    color = if (orbReady) AccentCyan else WarnAmber,
+                    fontSize = 11.sp
+                )
+            }
+
+            if (showDebug) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = selectedLens == LensType.LENS_1X,
-                        onClick = { container.setLens(LensType.LENS_1X) },
-                        label = { Text("1×") }
+                    Text(
+                        text = "跳过围栏直接纯视觉识别（室内桌面测试）",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
                     )
-                    FilterChip(
-                        selected = selectedLens == LensType.LENS_0_5X,
-                        onClick = { container.setLens(LensType.LENS_0_5X) },
-                        label = { Text("0.5×") }
+                    Switch(
+                        checked = indoorMode,
+                        onCheckedChange = { container.setIndoorVisualTestMode(it) }
                     )
-                    FilterChip(
-                        selected = indoorMode,
-                        onClick = { container.setIndoorVisualTestMode(!indoorMode) },
-                        label = { Text("纯视觉", fontSize = 12.sp) }
-                    )
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = { container.setDetectionEnabled(!detectionEnabled) }) {
-                        Icon(
-                            imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = null
-                        )
-                        Text(if (detectionEnabled) "暂停检测" else "开启检测", fontSize = 12.sp)
-                    }
                 }
-
-                val active = decision.command != CommandType.NONE
-                Surface(
-                    color = CardDark,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BorderLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (active) {
-                                    "✓ ${decision.command.ttsText} (${decision.routeId} · ${decision.approach})"
-                                } else {
-                                    "状态：${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}"
-                                },
-                                color = if (active) AccentCyan else TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (boundDatasetCount == 0) {
-                                TextButton(onClick = onNavigateToScenes) {
-                                    Text("去场景页关联 →", fontSize = 11.sp, color = AccentCyan)
-                                }
-                            }
-                        }
-                        Text(
-                            text = lastOrbStats,
-                            color = TextSecondary,
-                            fontSize = 11.sp
+                Text(
+                    text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                Text("离线状态机仿真步进：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SimScenario.values().forEach { sc ->
+                        FilterChip(
+                            selected = simScenario == sc,
+                            onClick = { container.selectSimScenario(sc) },
+                            label = { Text(sc.label.substringBefore(" ·"), fontSize = 11.sp, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
-
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    border = BorderStroke(1.dp, BorderLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showDebug = !showDebug },
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (showDebug) "▾ 收起传感器与离线仿真" else "▸ 传感器与离线仿真验证",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "ORB:${if (orbReady) "OK" else "NO"}",
-                                color = if (orbReady) AccentCyan else WarnAmber,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        if (showDebug) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("跳过围栏直接纯视觉识别（室内桌面测试）", color = TextPrimary, fontSize = 12.sp)
-                                Switch(
-                                    checked = indoorMode,
-                                    onCheckedChange = { container.setIndoorVisualTestMode(it) }
-                                )
-                            }
-                            Text(
-                                text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                            Text("离线状态机仿真步进：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SimScenario.values().forEach { sc ->
-                                    FilterChip(
-                                        selected = simScenario == sc,
-                                        onClick = { container.selectSimScenario(sc) },
-                                        label = { Text(sc.label.substringBefore(" ·"), fontSize = 11.sp) }
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { container.stepSimulation() }) {
-                                    Text("前进一步 ($simStep)", fontSize = 12.sp)
-                                }
-                                OutlinedButton(onClick = { container.resetSimulation() }) {
-                                    Text("重置", fontSize = 12.sp)
-                                }
-                            }
-                        }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        onClick = { container.stepSimulation() }
+                    ) {
+                        Text("前进一步 ($simStep)", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        onClick = { container.resetSimulation() }
+                    ) {
+                        Text("重置", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
