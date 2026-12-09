@@ -11,9 +11,11 @@ class RoutePackIdTest {
     fun sameRouteWithDifferentApproachesProducesDistinctPackIds() {
         val southToNorth = RoutePackStore.buildPackId("home_east", "南向北", LensType.LENS_1X)
         val northToSouth = RoutePackStore.buildPackId("home_east", "北向南", LensType.LENS_1X)
+        val southNight = RoutePackStore.buildPackId("home_east", "南向北", LensType.LENS_1X, "夜间")
         val ultraWide = RoutePackStore.buildPackId("home_east", "南向北", LensType.LENS_0_5X)
 
         assertNotEquals(southToNorth, northToSouth)
+        assertNotEquals(southToNorth, southNight)
         assertNotEquals(southToNorth, ultraWide)
     }
 

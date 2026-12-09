@@ -22,6 +22,7 @@ data class OrbRoutePack(
     val displayName: String,
     val routeVersion: String,
     val approach: String,
+    val lighting: String = "白天",
     val lens: LensType,
     val enabled: Boolean = true,
     val allowGarageInherit: Boolean,
@@ -30,6 +31,8 @@ data class OrbRoutePack(
     val keyframes: List<OrbKeyframeTemplate>,
     val createdAtMs: Long
 ) {
+    val logicalRouteKey: String get() = "$routeId::$approach"
+
     fun totalKeypoints(): Int = keyframes.sumOf { it.descriptorRows }
 
     fun triggerSummary(): String {
@@ -50,7 +53,8 @@ class RoutePackStore(context: Context) {
         labels: List<LabelEntry>,
         fence: GeoFence,
         allowGarageInherit: Boolean,
-        indoorFence: IndoorBeaconFence = IndoorBeaconFence()
+        indoorFence: IndoorBeaconFence = IndoorBeaconFence(),
+        lighting: String = "白天"
     ): Result<OrbRoutePack> = runCatching {
         require(labels.isNotEmpty()) { "请至少添加 1 条标注点后再提取 ORB 关键帧" }
         require(orbEngine.init()) { "OpenCV 原生库初始化失败" }
@@ -59,8 +63,9 @@ class RoutePackStore(context: Context) {
         val first = sorted.first()
         val routeId = sanitizeRouteId(first.routeId)
         val approach = first.approach.trim().ifBlank { "默认来向" }
+        val safeLighting = lighting.trim().ifBlank { "白天" }
         val lens = LensType.fromWireName(first.lens)
-        val packId = buildPackId(routeId, approach, lens)
+        val packId = buildPackId(routeId, approach, lens, safeLighting)
         // 若未传入新信标但该场景其他来向已有信标库，自动继承场景信标库
         val effectiveIndoorFence = if (!indoorFence.isEmpty()) {
             indoorFence
@@ -134,9 +139,10 @@ class RoutePackStore(context: Context) {
         val pack = OrbRoutePack(
             packId = packId,
             routeId = routeId,
-            displayName = "$routeId · $approach",
+            displayName = "$routeId · $approach ($safeLighting)",
             routeVersion = "v1.0-orb-local",
             approach = approach,
+            lighting = safeLighting,
             lens = lens,
             enabled = true,
             allowGarageInherit = allowGarageInherit,
@@ -173,6 +179,7 @@ class RoutePackStore(context: Context) {
             put("display_name", pack.displayName)
             put("route_version", pack.routeVersion)
             put("approach", pack.approach)
+            put("lighting", pack.lighting)
             put("lens", pack.lens.wireName)
             put("enabled", pack.enabled)
             put("allow_garage_inherit", pack.allowGarageInherit)
@@ -241,8 +248,9 @@ class RoutePackStore(context: Context) {
     private fun parsePack(obj: JSONObject): OrbRoutePack {
         val routeId = obj.getString("route_id")
         val approach = obj.optString("approach", "默认来向")
+        val lighting = obj.optString("lighting", "白天")
         val lens = LensType.fromWireName(obj.optString("lens", "1x"))
-        val packId = obj.optString("pack_id", "").ifBlank { buildPackId(routeId, approach, lens) }
+        val packId = obj.optString("pack_id", "").ifBlank { buildPackId(routeId, approach, lens, lighting) }
 
         val fenceObj = obj.getJSONObject("fence")
         val indoorObj = obj.optJSONObject("indoor_fence")
@@ -289,9 +297,10 @@ class RoutePackStore(context: Context) {
         return OrbRoutePack(
             packId = packId,
             routeId = routeId,
-            displayName = obj.optString("display_name", "$routeId · $approach"),
+            displayName = obj.optString("display_name", "$routeId · $approach ($lighting)"),
             routeVersion = obj.optString("route_version", "v1.0-orb-local"),
             approach = approach,
+            lighting = lighting,
             lens = lens,
             enabled = obj.optBoolean("enabled", true),
             allowGarageInherit = obj.optBoolean("allow_garage_inherit", false),
@@ -310,11 +319,18 @@ class RoutePackStore(context: Context) {
         fun sanitizeRouteId(rawRouteId: String): String =
             rawRouteId.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "custom_route" }
 
-        fun buildPackId(routeId: String, approach: String, lens: LensType): String {
+        fun buildPackId(
+            routeId: String,
+            approach: String,
+            lens: LensType,
+            lighting: String = "白天"
+        ): String {
             val safeRoute = sanitizeRouteId(routeId)
-            val approachHash = shortSha256Hex(approach.trim().ifBlank { "default" })
+            val safeApproach = approach.trim().ifBlank { "default" }
+            val safeLighting = lighting.trim().ifBlank { "白天" }
+            val keyHash = shortSha256Hex("$safeApproach::$safeLighting")
             val safeLens = lens.wireName.replace(".", "_")
-            return "${safeRoute}__${approachHash}__${safeLens}"
+            return "${safeRoute}__${keyHash}__${safeLens}"
         }
 
         private fun shortSha256Hex(input: String): String {

@@ -185,6 +185,7 @@ class AppContainer(context: Context) {
         labels: List<LabelEntry>,
         allowGarageInherit: Boolean,
         bindCurrentIndoorBeacons: Boolean = false,
+        lighting: String = "白天",
         onComplete: (Result<OrbRoutePack>) -> Unit
     ) {
         ioScope.launch {
@@ -202,7 +203,8 @@ class AppContainer(context: Context) {
                 labels = labels,
                 fence = fence,
                 allowGarageInherit = allowGarageInherit,
-                indoorFence = indoorFence
+                indoorFence = indoorFence,
+                lighting = lighting
             )
             result.onSuccess { pack ->
                 _orbReady.value = orbEngine.isReady
@@ -283,7 +285,7 @@ class AppContainer(context: Context) {
                 width = width,
                 height = height,
                 rowStride = rowStride,
-                packs = candidatePacks.map { MultiPackMatchInput(it.packId, it.keyframes) }
+                packs = candidatePacks.map { MultiPackMatchInput(it.packId, it.keyframes, it.logicalRouteKey) }
             )
 
             if (multi.ambiguousConflict) {
@@ -304,7 +306,7 @@ class AppContainer(context: Context) {
             _lastMatchedPackLabel.value = if (match?.bestLandmarkId != null) matchedPack.displayName else "自动检索 ${candidatePacks.size} 个来向中"
 
             val hitText = if (match?.bestLandmarkId != null) {
-                "命中 ${matchedPack.approach}/${match.bestLandmarkId} (内点 ${match.inliers}, 匹配 ${match.goodMatches})"
+                "命中 ${matchedPack.approach}[${matchedPack.lighting}]/${match.bestLandmarkId} (内点 ${match.inliers}, 匹配 ${match.goodMatches})"
             } else {
                 "未命中 (${candidatePacks.size}个候选, 最佳内点 ${match?.inliers ?: 0})"
             }
@@ -320,7 +322,7 @@ class AppContainer(context: Context) {
                     lon = gps.lon,
                     bypassGeoFenceForIndoorTest = _indoorVisualTestMode.value,
                     indoorBeaconMatched = beaconScores[matchedPack.packId]?.matched == true,
-                    routeId = matchedPack.packId,
+                    routeId = matchedPack.logicalRouteKey,
                     routeVersion = matchedPack.routeVersion,
                     approach = matchedPack.approach,
                     allowGarageInherit = matchedPack.allowGarageInherit,

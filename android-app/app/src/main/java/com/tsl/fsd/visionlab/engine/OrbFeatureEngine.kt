@@ -49,7 +49,8 @@ data class OrbMatchResult(
 
 data class MultiPackMatchInput(
     val packId: String,
-    val templates: List<OrbKeyframeTemplate>
+    val templates: List<OrbKeyframeTemplate>,
+    val logicalRouteKey: String = packId
 )
 
 data class MultiPackMatchResult(
@@ -88,6 +89,7 @@ class OrbFeatureEngine {
         val rgba = Mat()
         val gray = Mat()
         val resized = Mat()
+        val enhanced = Mat()
         val keypoints = MatOfKeyPoint()
         val descriptors = Mat()
         return try {
@@ -102,9 +104,10 @@ class OrbFeatureEngine {
             } else {
                 gray
             }
+            applyClahe(targetMat, enhanced)
 
             val orb = ORB.create(MAX_FEATURES)
-            orb.detectAndCompute(targetMat, Mat(), keypoints, descriptors)
+            orb.detectAndCompute(enhanced, Mat(), keypoints, descriptors)
 
             val kpArray = keypoints.toArray()
             if (kpArray.isEmpty() || descriptors.empty()) {
@@ -140,6 +143,7 @@ class OrbFeatureEngine {
             rgba.release()
             gray.release()
             resized.release()
+            enhanced.release()
             keypoints.release()
             descriptors.release()
         }
@@ -208,12 +212,14 @@ class OrbFeatureEngine {
         }
 
         val queryGray = Mat(outH, outW, CvType.CV_8UC1)
+        val queryEnhanced = Mat()
         val queryKp = MatOfKeyPoint()
         val queryDesc = Mat()
         return try {
             queryGray.put(0, 0, grayBytes)
+            applyClahe(queryGray, queryEnhanced)
             val orb = ORB.create(MAX_FEATURES)
-            orb.detectAndCompute(queryGray, Mat(), queryKp, queryDesc)
+            orb.detectAndCompute(queryEnhanced, Mat(), queryKp, queryDesc)
 
             val qKpArr = queryKp.toArray()
             if (qKpArr.isEmpty() || queryDesc.empty()) {
@@ -222,11 +228,7 @@ class OrbFeatureEngine {
             }
 
             val matcher = DescriptorMatcher.create(DescriptorMatcher.BRUTEFORCE_HAMMING)
-            var bestPackId: String? = null
-            var bestPackResult: OrbMatchResult? = null
-            var secondPackId: String? = null
-            var secondInliers = 0
-
+            val perPackResults = ArrayList<Pair<MultiPackMatchInput, OrbMatchResult>>(packs.size)
             for (pack in packs) {
                 val res = matchTemplatesInternal(
                     matcher = matcher,
@@ -235,21 +237,30 @@ class OrbFeatureEngine {
                     templates = pack.templates,
                     t0 = t0
                 )
-                val topInliers = bestPackResult?.inliers ?: -1
-                if (res.inliers > topInliers ||
-                    (res.inliers == topInliers && res.goodMatches > (bestPackResult?.goodMatches ?: -1))
-                ) {
-                    if (bestPackResult != null) {
-                        secondPackId = bestPackId
-                        secondInliers = bestPackResult.inliers
-                    }
-                    bestPackId = pack.packId
-                    bestPackResult = res
-                } else if (res.inliers > secondInliers) {
-                    secondPackId = pack.packId
-                    secondInliers = res.inliers
-                }
+                perPackResults.add(pack to res)
             }
+
+            // 按每个逻辑来向 (routeId::approach) 取最高内点数，避免同一来向的白天/夜间包互相触发冲突
+            val bestByLogicalKey = perPackResults
+                .groupBy { it.first.logicalRouteKey }
+                .mapValues { (_, group) ->
+                    group.maxWithOrNull(
+                        compareBy<Pair<MultiPackMatchInput, OrbMatchResult>> { it.second.inliers }
+                            .thenBy { it.second.goodMatches }
+                    )!!
+                }
+                .values
+                .sortedWith(
+                    compareByDescending<Pair<MultiPackMatchInput, OrbMatchResult>> { it.second.inliers }
+                        .thenByDescending { it.second.goodMatches }
+                )
+
+            val top = bestByLogicalKey.getOrNull(0)
+            val second = bestByLogicalKey.getOrNull(1)
+            val bestPackId = top?.first?.packId
+            val bestPackResult = top?.second
+            val secondPackId = second?.first?.packId
+            val secondInliers = second?.second?.inliers ?: 0
 
             val totalMs = (System.nanoTime() - t0) / 1_000_000.0
             val bestInliers = bestPackResult?.inliers ?: 0
@@ -272,9 +283,15 @@ class OrbFeatureEngine {
             MultiPackMatchResult(0, null, null, null, 0, false, ms)
         } finally {
             queryGray.release()
+            queryEnhanced.release()
             queryKp.release()
             queryDesc.release()
         }
+    }
+
+    private fun applyClahe(srcGray: Mat, dstGray: Mat) {
+        val clahe = Imgproc.createCLAHE(2.5, Size(8.0, 8.0))
+        clahe.apply(srcGray, dstGray)
     }
 
     private fun matchTemplatesInternal(

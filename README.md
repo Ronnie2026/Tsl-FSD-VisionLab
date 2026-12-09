@@ -352,7 +352,7 @@ Tsl-FSD-VisionLab/
 
 - [x] **M0 · 项目调研与规划**：视觉路线记忆原型、开源工具链选型、外部指令协议与硬件演进规划
 - [x] **M1 · 录制与多源标注闭环**：CameraX 固定倍率（`1x`/`0.5x`）录制 Session Bundle；手机端多方向打标 + 快捷词典；独立 PC 标注工作台 + 局域网发现/扫码下载/文件导入；YOLO/COCO 数据集导入与自动预标注
-- [x] **M2 · OpenCV ORB 端侧识别引擎与场景信标激活**：接入 OpenCV 4.9.0（`arm64-v8a`）ORB+RANSAC；支持同场景多来向独立建库与并行防冲突匹配；实现 **GPS 围栏 + 场景级 Wi-Fi/BLE 加权信标围栏 + 地库失锁继承 + 纯视觉模式** 四层激活
+- [x] **M2 · OpenCV CLAHE+ORB 端侧识别引擎与时序/多光线闭环**：接入 OpenCV 4.9.0（`arm64-v8a`）`CLAHE(2.5)` 昼夜局部均衡 + ORB+RANSAC；支持同场景多来向 × 多光线（`白天/夜间/地库暗光/雨夜`）独立建库与无冲突接力、5s/4帧滑动时间窗口遮挡容错；实现 **GPS 围栏 + 场景级 Wi-Fi/BLE 加权信标围栏 + 地库失锁继承 + 纯视觉模式** 四层激活
 - [x] **M3 · 语音/HUD 提示与外部指令网关**：实现本地 TTS（`L/R/S/C/N` 语音验证 + 4 项激活语音提醒开关）、大箭头 HUD、两阶段外发总开关、HTTP Webhook / WebSocket、ESP32 13 字节帧编码与 App 内常驻帮助说明
 - [ ] **M4 · 实车独立盲测验收**：按 [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) 在固定机位采集白天、夜晚、反向、陌生地库相似柱号、进库失锁等独立盲测视频，统计误报率、漏报率、提醒提前量与端侧单帧延迟
 - [ ] **M5 · 深度学习升级与硬件延伸**：接入 CVAT + OpenVPRLab / XFeat-ONNX / YOLO11n 应对暗光难题；联调 ESP32-CAN 桥接台架测试与 ESP32-P4 / RV1106 移植评估

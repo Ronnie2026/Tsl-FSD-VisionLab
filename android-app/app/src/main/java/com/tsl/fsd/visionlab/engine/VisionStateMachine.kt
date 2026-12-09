@@ -48,7 +48,9 @@ data class VisualMatchInput(
     val isTriggerPoint: Boolean,
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
-    val latencyMs: Double = 0.0
+    val latencyMs: Double = 0.0,
+    val temporalWindowMs: Long = 5_000L,
+    val maxMissedFramesInWindow: Int = 4
 )
 
 data class DecisionOutput(
@@ -202,7 +204,9 @@ class VisionStateMachine(
         var lastSequenceIndex: Int = -1,
         var forwardStreak: Int = 0,
         var reverseStreak: Int = 0,
-        var lastTriggerMs: Long = -1_000_000L
+        var lastTriggerMs: Long = -1_000_000L,
+        var lastMatchedTimestampMs: Long = -1L,
+        var missedFramesSinceMatch: Int = 0
     )
 
     private var routes: List<RouteDefinition> = routes
@@ -414,6 +418,32 @@ class VisionStateMachine(
         }
 
         if (input.matchedLandmarkId == null || input.matchedSequenceIndex < 0) {
+            val inTemporalWindow = state.lastSequenceIndex >= 0 &&
+                state.lastMatchedTimestampMs >= 0L &&
+                (input.timestampMs - state.lastMatchedTimestampMs) <= input.temporalWindowMs &&
+                state.missedFramesSinceMatch < input.maxMissedFramesInWindow
+
+            if (inTemporalWindow) {
+                state.missedFramesSinceMatch += 1
+                return DecisionOutput(
+                    command = CommandType.NONE,
+                    geoState = currentGeoState,
+                    confidence = input.confidence,
+                    matchedFrames = state.forwardStreak,
+                    routeId = input.routeId,
+                    routeVersion = input.routeVersion,
+                    approach = input.approach,
+                    suppressReason = "no_landmark_match_in_window",
+                    latencyMs = input.latencyMs
+                )
+            }
+
+            // 超出时序容错窗口或连续掉帧过多：重置局部序列进度，避免远期旧帧误串联
+            state.lastSequenceIndex = -1
+            state.forwardStreak = 0
+            state.reverseStreak = 0
+            state.missedFramesSinceMatch = 0
+            state.lastMatchedTimestampMs = -1L
             return DecisionOutput(
                 command = CommandType.NONE,
                 geoState = currentGeoState,
@@ -460,6 +490,8 @@ class VisionStateMachine(
         leadTimeMs: Int,
         latencyMs: Double
     ): DecisionOutput {
+        state.missedFramesSinceMatch = 0
+        state.lastMatchedTimestampMs = timestampMs
         when {
             state.lastSequenceIndex < 0 -> {
                 state.lastSequenceIndex = sequenceIndex

@@ -94,6 +94,7 @@ fun AnnotateScreen(container: AppContainer) {
     var publishSummary by remember { mutableStateOf<String?>(null) }
     var bindIndoorBeacons by remember { mutableStateOf(true) }
     var selectedPresetCategory by remember { mutableStateOf(TrafficLabelCatalog.categories.first()) }
+    var lightingInput by remember { mutableStateOf("白天") }
     var showPcSyncDialog by remember { mutableStateOf(false) }
 
     val videoPicker = rememberLauncherForActivityResult(
@@ -338,7 +339,21 @@ fun AnnotateScreen(container: AppContainer) {
             }
         }
 
-        Text("提示：同一路线 ID 切换不同「来向」发布，会保存为独立来向包（互不覆盖），行车时自动并行匹配。", color = TextSecondary, fontSize = 11.sp)
+        Text("提示：同一场景同一来向支持分别按「白天 / 夜间 / 地库暗光 / 雨夜」建包，行车时自动无冲突接力。", color = TextSecondary, fontSize = 11.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("光线工况：", color = TextPrimary, fontSize = 12.sp)
+            listOf("白天", "夜间", "地库暗光", "雨夜").forEach { lightOpt ->
+                FilterChip(
+                    selected = lightingInput == lightOpt,
+                    onClick = { lightingInput = lightOpt },
+                    label = { Text(lightOpt, fontSize = 11.sp) }
+                )
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -356,12 +371,13 @@ fun AnnotateScreen(container: AppContainer) {
             onClick = {
                 val uri = selectedUri ?: return@Button
                 isPublishingOrb = true
-                publishSummary = "正在从视频抽取关键帧并提取 OpenCV ORB 描述子..."
+                publishSummary = "正在从视频抽取关键帧并执行 CLAHE 增强与 ORB 建库..."
                 container.publishOrbRoutePack(
                     videoUri = uri,
                     labels = candidateLabels,
                     allowGarageInherit = approachInput.contains("地库"),
-                    bindCurrentIndoorBeacons = bindIndoorBeacons
+                    bindCurrentIndoorBeacons = bindIndoorBeacons,
+                    lighting = lightingInput
                 ) { res ->
                     isPublishingOrb = false
                     res.onSuccess { pack ->

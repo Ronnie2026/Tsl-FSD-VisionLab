@@ -112,7 +112,7 @@ fun RoutesScreen(container: AppContainer) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("来向：${pack.approach} (${pack.lens.wireName})", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("来向：${pack.approach} · ${pack.lighting} · ${pack.lens.wireName}", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                             Text("指令：${pack.triggerSummary()} · 关键帧 ${pack.keyframes.size} · ORB ${pack.totalKeypoints()}", color = TextSecondary, fontSize = 11.sp)
                                         }
                                         Switch(
