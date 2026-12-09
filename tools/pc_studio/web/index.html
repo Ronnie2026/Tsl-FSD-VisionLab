@@ -11,57 +11,77 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; border-bottom: 1px solid var(--line); background: #101824; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 22px; border-bottom: 1px solid var(--line); background: #101824; flex-wrap: wrap; gap: 10px; }
     header h1 { margin: 0; font-size: 18px; color: var(--accent); }
     .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #183a35; color: var(--accent); border: 1px solid #3a7b6f; }
-    main { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; max-width: 1320px; margin: 18px auto; padding: 0 18px 40px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    .tabs { display: flex; gap: 8px; max-width: 1320px; margin: 16px auto 0; padding: 0 18px; }
+    .tab-btn { padding: 10px 18px; border-radius: 10px 10px 0 0; border: 1px solid var(--line); border-bottom: 0; background: #111824; color: var(--sub); font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--card); color: var(--accent); border-color: #468a7f; }
+    main { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; max-width: 1320px; margin: 0 auto 24px; padding: 0 18px 40px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .card.left-card { border-top-left-radius: 0; }
     .card h2 { margin: 0 0 10px; font-size: 15px; color: var(--accent); }
     video { width: 100%; aspect-ratio: 16/9; background: #070b11; border-radius: 8px; border: 1px solid var(--line); }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
     input, select, button { font: inherit; color: var(--fg); background: var(--card2); border: 1px solid #41546c; border-radius: 7px; padding: 7px 10px; }
     button { cursor: pointer; }
     button.primary { background: #214e46; border-color: #54a395; color: #eafffa; font-weight: 600; }
-    button.warn { background: #3b2d18; border-color: #d79c43; color: var(--warn); }
     button.danger { background: #3a1d22; border-color: #a94c57; color: var(--danger); padding: 4px 8px; font-size: 12px; }
     .chip { background: var(--card2); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; }
     .chip.active { border-color: var(--accent); color: var(--accent); background: #153432; }
-    .list { max-height: 240px; overflow: auto; margin-top: 10px; display: grid; gap: 6px; }
-    .item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); font-size: 12px; }
+    .list { max-height: 290px; overflow: auto; margin-top: 10px; display: grid; gap: 6px; }
+    .item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); font-size: 12px; gap: 8px; }
+    .review-table { display: grid; gap: 8px; margin-top: 12px; max-height: 460px; overflow: auto; }
+    .review-row { display: grid; grid-template-columns: 72px 105px 1fr auto; gap: 8px; align-items: center; padding: 9px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); }
+    .time-pill { background: #133230; color: var(--accent); border: 1px solid #3c786e; border-radius: 6px; padding: 4px 6px; font-size: 12px; text-align: center; cursor: pointer; }
     .qr-box { display: flex; gap: 14px; align-items: center; background: #101721; border: 1px solid var(--line); padding: 12px; border-radius: 10px; margin-top: 10px; }
     .qr-box img { width: 164px; height: 164px; border-radius: 8px; background: #fff; padding: 4px; }
     .mono { font-family: ui-monospace, monospace; font-size: 12px; color: var(--warn); word-break: break-all; }
     .sub { color: var(--sub); font-size: 12px; }
-    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+    .hidden { display: none !important; }
+    @media (max-width: 960px) { main { grid-template-columns: 1fr; } .review-row { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>Tsl-FSD-VisionLab · PC 端标注工作台</h1>
-      <div class="sub">快捷键：<b>A</b>=左转 · <b>D</b>=右转 · <b>W</b>=直行 · <b>S</b>=不提示 · <b>Space</b>=播放/暂停</div>
+      <div class="sub">按操作场景分为两块：<b>① 看视频新建打标</b> 与 <b>② 导入预标注 JSON 批量审校</b></div>
     </div>
     <span class="badge" id="lanBadge">正在探测局域网...</span>
   </header>
 
+  <nav class="tabs" aria-label="工作模式切换">
+    <button class="tab-btn active" id="tabBtnVideo">🎬 视频新建打标</button>
+    <button class="tab-btn" id="tabBtnJson">📄 预标注 JSON 审校与同步</button>
+  </nav>
+
   <main>
-    <!-- 左侧：视频播放与打标 -->
-    <section class="card">
-      <h2>1. 导入视频并打标</h2>
+    <!-- 左侧工作区：Tab 1 视频新建打标 -->
+    <section class="card left-card" id="paneVideo">
+      <h2>1. 导入路测视频并打标</h2>
       <div class="row">
-        <label>选择本地视频 <input id="videoFile" type="file" accept="video/*"></label>
-        <label>导入已有预标注 JSON <input id="jsonFile" type="file" accept=".json,application/json"></label>
+        <label>选择本地视频（.mp4 / .mov）<input id="videoFile" type="file" accept="video/*"></label>
       </div>
+      <div class="sub" style="margin-top:6px">快捷键：<b>A</b>=左转 · <b>D</b>=右转 · <b>W</b>=直行 · <b>S</b>=不提示 · <b>Space</b>=播放/暂停</div>
       <div style="margin-top:10px">
         <video id="video" controls></video>
       </div>
       <div class="row">
         <input id="routeId" value="home_east" placeholder="场景 ID (如 home_east)">
         <input id="approach" value="南向北" placeholder="来向 (如 南向北)">
+        <select id="lighting">
+          <option value="白天">白天</option>
+          <option value="夜间">夜间</option>
+          <option value="地库暗光">地库暗光</option>
+          <option value="雨夜">雨夜</option>
+        </select>
         <select id="lens">
           <option value="1x">1x</option>
           <option value="0.5x">0.5x</option>
         </select>
+      </div>
+      <div class="row">
         <input id="note" placeholder="地标备注 (或点下方快捷词典)" style="flex:1">
       </div>
       <div class="row" id="approachChips"></div>
@@ -74,9 +94,19 @@
       </div>
     </section>
 
-    <!-- 右侧：候选列表与手机同步 -->
+    <!-- 左侧工作区：Tab 2 预标注 JSON 审校 -->
+    <section class="card left-card hidden" id="paneJson">
+      <h2>1. 导入已有预标注 JSON 并批量审校</h2>
+      <div class="sub">适合导入 AI（YOLO）自动预标注出的 <code>prelabels.json</code> 或历史草稿文件；可直接在下方改方向、改备注或删除冗余点，再发布给手机扫码关联视频。</div>
+      <div class="row">
+        <label>选择预标注文件（.json）<input id="jsonFile" type="file" accept=".json,application/json"></label>
+      </div>
+      <div class="review-table" id="reviewTable"></div>
+    </section>
+
+    <!-- 右侧同步面板：两模式共享最终导出与手机扫码 -->
     <section class="card">
-      <h2>2. 候选列表与写入手机 App</h2>
+      <h2>2. 候选清单与发布给手机 App</h2>
       <div class="row">
         <button class="primary" id="publishBtn">发布到局域网供手机扫码</button>
         <button id="downloadBtn">导出本地 JSON</button>
@@ -87,9 +117,9 @@
       <div class="qr-box">
         <img id="qrImg" alt="局域网同步二维码">
         <div>
-          <div style="font-weight:600;color:var(--accent)">手机端扫码 / 局域网自动发现</div>
-          <div class="sub" style="margin:4px 0">在手机 App「标注 → 从 PC 同步 / 扫码」中：</div>
-          <div class="sub">• 点「自动发现局域网 PC」或「扫 PC 二维码」</div>
+          <div style="font-weight:600;color:var(--accent)">手机扫码导入（无需数据线）</div>
+          <div class="sub" style="margin:4px 0">打开手机 App「标注 → 导入预标注 (扫码/文件)」：</div>
+          <div class="sub">• 点「扫 PC 二维码」或「自动发现局域网 PC」</div>
           <div class="mono" id="labelsUrlText" style="margin-top:6px">加载中...</div>
         </div>
       </div>
@@ -101,11 +131,25 @@
   <script>
     const APPROACHES = ['南向北', '北向南', '东向西', '西向东', '进地库', '出地库'];
     const PRESETS = ['向左转弯牌(i5)', '向右转弯牌(i6)', '直行指示牌(i4)', '入口闸机', '下坡坡道', '柱号标识', '红绿灯', '施工锥桶', '斑马线'];
+    const DIR_TO_CMD = { '左转': 'LEFT_TURN', '右转': 'RIGHT_TURN', '直行': 'STRAIGHT', '不提示': 'NONE' };
 
     const el = id => document.getElementById(id);
     const video = el('video');
     let labels = [];
     let videoUrl = '';
+    let activeTab = 'video';
+
+    function switchTab(tab) {
+      activeTab = tab;
+      el('tabBtnVideo').classList.toggle('active', tab === 'video');
+      el('tabBtnJson').classList.toggle('active', tab === 'json');
+      el('paneVideo').classList.toggle('hidden', tab !== 'video');
+      el('paneJson').classList.toggle('hidden', tab !== 'json');
+      if (tab === 'json') renderReviewTable();
+    }
+
+    el('tabBtnVideo').onclick = () => switchTab('video');
+    el('tabBtnJson').onclick = () => switchTab('json');
 
     function renderChips() {
       el('approachChips').replaceChildren(...APPROACHES.map(a => {
@@ -124,6 +168,67 @@
       }));
     }
 
+    function renderReviewTable() {
+      const box = el('reviewTable');
+      if (labels.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'sub';
+        empty.textContent = '暂无待审校记录：请先选择 .json 文件导入，或在「视频新建打标」选项卡添加标注。';
+        box.replaceChildren(empty);
+        return;
+      }
+      box.replaceChildren(...labels.map((item, idx) => {
+        const row = document.createElement('div');
+        row.className = 'review-row';
+
+        const timeBtn = document.createElement('button');
+        timeBtn.className = 'time-pill';
+        timeBtn.textContent = item.videoSeconds != null ? `${item.videoSeconds}s` : `#${idx + 1}`;
+        timeBtn.title = '若已加载对应视频，点击跳到该时间点查看';
+        timeBtn.onclick = () => {
+          if (video.src && item.videoSeconds != null) {
+            video.currentTime = item.videoSeconds;
+            video.pause();
+            switchTab('video');
+          }
+        };
+
+        const dirSel = document.createElement('select');
+        ['左转', '右转', '直行', '不提示'].forEach(d => {
+          const opt = document.createElement('option');
+          opt.value = d;
+          opt.textContent = d;
+          if (item.direction === d) opt.selected = true;
+          dirSel.append(opt);
+        });
+        dirSel.onchange = () => {
+          item.direction = dirSel.value;
+          item.command = DIR_TO_CMD[dirSel.value] || 'NONE';
+          renderList();
+        };
+
+        const noteInp = document.createElement('input');
+        noteInp.value = item.landmark_note || '';
+        noteInp.placeholder = '地标备注';
+        noteInp.onchange = () => {
+          item.landmark_note = noteInp.value.trim();
+          renderList();
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'danger';
+        delBtn.textContent = '删除';
+        delBtn.onclick = () => {
+          labels.splice(idx, 1);
+          renderList();
+          renderReviewTable();
+        };
+
+        row.append(timeBtn, dirSel, noteInp, delBtn);
+        return row;
+      }));
+    }
+
     function renderList() {
       const box = el('labelList');
       box.replaceChildren(...labels.map((item, idx) => {
@@ -134,7 +239,11 @@
         const del = document.createElement('button');
         del.className = 'danger';
         del.textContent = '删除';
-        del.onclick = () => { labels.splice(idx, 1); renderList(); };
+        del.onclick = () => {
+          labels.splice(idx, 1);
+          renderList();
+          if (activeTab === 'json') renderReviewTable();
+        };
         row.append(info, del);
         return row;
       }));
@@ -151,6 +260,7 @@
         scenario: 'pc_studio_label',
         lens: el('lens').value,
         approach: el('approach').value.trim() || '南向北',
+        lighting: el('lighting').value,
         videoSeconds: sec,
         replayStep: null,
         direction,
@@ -167,6 +277,7 @@
     });
 
     window.addEventListener('keydown', e => {
+      if (activeTab !== 'video') return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       const k = e.key.toLowerCase();
       if (k === 'a') addMark('左转', 'LEFT_TURN');
@@ -197,6 +308,7 @@
         }
         renderChips();
         renderList();
+        renderReviewTable();
       } catch (err) {
         alert('导入失败: ' + err.message);
       }
@@ -224,7 +336,11 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     };
 
-    el('clearBtn').onclick = () => { labels = []; renderList(); };
+    el('clearBtn').onclick = () => {
+      labels = [];
+      renderList();
+      if (activeTab === 'json') renderReviewTable();
+    };
 
     async function refreshInfo() {
       const info = await (await fetch('/api/info')).json();
