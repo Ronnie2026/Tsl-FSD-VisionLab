@@ -23,6 +23,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,12 +85,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +103,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.engine.FrameQualitySummary
+import com.tsl.fsd.visionlab.engine.FrameSemanticAnalyzer
+import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.gateway.PcLanSyncClient
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
@@ -132,6 +140,7 @@ private data class DatasetDraft(
     val labelsOrVideoModified: Boolean = true
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DatasetsScreen(container: AppContainer) {
     val context = LocalContext.current
@@ -141,6 +150,7 @@ fun DatasetsScreen(container: AppContainer) {
 
     var draft by remember { mutableStateOf<DatasetDraft?>(null) }
     var deleteConfirmTarget by remember { mutableStateOf<OrbRoutePack?>(null) }
+    var semanticPreviewPack by remember { mutableStateOf<OrbRoutePack?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
 
     val activeDraft = draft
@@ -256,38 +266,48 @@ fun DatasetsScreen(container: AppContainer) {
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
-                        if (!ds.hasDlFeatures() && ds.videoPath.isNotBlank()) {
+                        if ((!ds.hasDlFeatures() && ds.videoPath.isNotBlank()) || ds.semanticJsonPath.isNotBlank()) {
                             var enriching by remember(ds.packId) { mutableStateOf(false) }
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinedButton(
-                                    enabled = !enriching,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    onClick = {
-                                        enriching = true
-                                        container.enrichDatasetWithDlFeatures(ds.packId) { res ->
-                                            enriching = false
-                                            res.onSuccess { updated ->
-                                                Toast.makeText(
-                                                    context,
-                                                    "已升级 M5 深度特征: ${updated.dlSummary()}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }.onFailure { err ->
-                                                Toast.makeText(context, "补提失败: ${err.message}", Toast.LENGTH_LONG).show()
+                                if (!ds.hasDlFeatures() && ds.videoPath.isNotBlank()) {
+                                    OutlinedButton(
+                                        enabled = !enriching,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        onClick = {
+                                            enriching = true
+                                            container.enrichDatasetWithDlFeatures(ds.packId) { res ->
+                                                enriching = false
+                                                res.onSuccess { updated ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        "已升级 M5 深度特征: ${updated.dlSummary()}",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, "补提失败: ${err.message}", Toast.LENGTH_LONG).show()
+                                                }
                                             }
                                         }
+                                    ) {
+                                        Text(
+                                            text = if (enriching) "提取中..." else "补提 M5 深度特征 (VPR/XFeat)",
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
-                                ) {
-                                    Text(
-                                        text = if (enriching) "提取中..." else "补提 M5 深度特征 (VPR/XFeat)",
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                }
+                                if (ds.semanticJsonPath.isNotBlank()) {
+                                    OutlinedButton(
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        onClick = { semanticPreviewPack = ds }
+                                    ) {
+                                        Text("查看语义/检测 JSON", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
                         }
@@ -341,6 +361,52 @@ fun DatasetsScreen(container: AppContainer) {
         )
     }
 
+    semanticPreviewPack?.let { target ->
+        val jsonText = remember(target.semanticJsonPath) {
+            runCatching { File(target.semanticJsonPath).readText() }.getOrElse { "未找到语义/检测标注文件：${target.semanticJsonPath}" }
+        }
+        AlertDialog(
+            onDismissRequest = { semanticPreviewPack = null },
+            title = { Text("语义与目标检测标注 (${target.displayName})", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "文件：${target.semanticJsonPath}",
+                        color = TextSecondary,
+                        fontSize = 10.sp
+                    )
+                    Surface(
+                        color = CardElevated,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, BorderLine),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = jsonText,
+                                color = TextPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { semanticPreviewPack = null }) {
+                    Text("关闭")
+                }
+            }
+        )
+    }
+
     deleteConfirmTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteConfirmTarget = null },
@@ -386,6 +452,9 @@ private fun DatasetEditorView(
     var isPlaying by remember { mutableStateOf(false) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var semanticAssistEnabled by remember { mutableStateOf(true) }
+    var frameQuality by remember { mutableStateOf<FrameQualitySummary?>(null) }
+    var frameDetections by remember { mutableStateOf<List<YoloDetection>>(emptyList()) }
     var datasetPurposeNote by remember(initialDraft) {
         mutableStateOf(
             initialDraft.labels.firstOrNull()?.landmarkNote.orEmpty()
@@ -468,13 +537,13 @@ private fun DatasetEditorView(
 
     // 暂停时按时间抽帧预览（防抖 120ms）
     val quantizedTenthSec = (sliderSec * 5f).toInt()
-    LaunchedEffect(videoUri, quantizedTenthSec, isPlaying) {
+    LaunchedEffect(videoUri, quantizedTenthSec, isPlaying, semanticAssistEnabled) {
         if (isPlaying) return@LaunchedEffect
         val uri = videoUri ?: return@LaunchedEffect
         if (durationSec <= 0f) return@LaunchedEffect
         delay(120L)
-        val bmp = withContext(Dispatchers.IO) {
-            runCatching {
+        val analyzed = withContext(Dispatchers.IO) {
+            val bmp = runCatching {
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(context, uri)
@@ -488,8 +557,23 @@ private fun DatasetEditorView(
                     runCatching { r.release() }
                 }
             }.getOrNull()
+            if (bmp == null) {
+                Triple(null, null, emptyList<YoloDetection>())
+            } else if (semanticAssistEnabled) {
+                val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(
+                    bitmap = bmp,
+                    orbEngine = container.orbEngine,
+                    onnxEngine = container.onnxVisualEngine,
+                    includeSemanticBoxes = true
+                )
+                Triple(bmp.asImageBitmap(), q, dets)
+            } else {
+                Triple(bmp.asImageBitmap(), null, emptyList())
+            }
         }
-        previewFrame = bmp?.asImageBitmap()
+        previewFrame = analyzed.first
+        frameQuality = analyzed.second
+        frameDetections = analyzed.third
     }
 
     Column(
@@ -635,6 +719,18 @@ private fun DatasetEditorView(
                     }
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("开启辅助语义与帧质识别", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("预览实时提示清晰度/地标框，保存时双份导出序列包 + 语义/检测 JSON", color = TextSecondary, fontSize = 10.sp)
+                    }
+                    Switch(checked = semanticAssistEnabled, onCheckedChange = { semanticAssistEnabled = it })
+                }
+
                 if (videoUri != null && durationSec > 0f) {
                     Box(
                         modifier = Modifier
@@ -670,10 +766,40 @@ private fun DatasetEditorView(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (semanticAssistEnabled && frameDetections.isNotEmpty()) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        frameDetections.forEach { det ->
+                                            val bw = det.width * size.width
+                                            val bh = det.height * size.height
+                                            val left = (det.cx * size.width - bw * 0.5f).coerceIn(0f, size.width)
+                                            val top = (det.cy * size.height - bh * 0.5f).coerceIn(0f, size.height)
+                                            drawRect(
+                                                color = if (det.classId >= 0) Color(0xFF00E5FF) else Color(0xFFFFB300),
+                                                topLeft = Offset(left, top),
+                                                size = Size(bw, bh),
+                                                style = Stroke(width = 3f)
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
                                 Text("点击下方「播放」或拖动滑块预览", color = TextSecondary, fontSize = 12.sp)
                             }
                         }
+                    }
+
+                    if (semanticAssistEnabled && !isPlaying && frameQuality != null) {
+                        val fq = frameQuality!!
+                        val detHint = if (frameDetections.isNotEmpty()) {
+                            " · 识别框:${frameDetections.joinToString("/") { it.label }}"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "${fq.qualitySummaryZh}$detHint",
+                            color = if (fq.suitableForKeypoint) AccentCyan else WarnAmber,
+                            fontSize = 11.sp
+                        )
                     }
 
                     Row(
@@ -943,13 +1069,15 @@ private fun DatasetEditorView(
                     approach = approach,
                     lighting = lighting,
                     allowGarageInherit = allowGarage,
-                    attachSceneIds = attachSceneIds.toList()
+                    attachSceneIds = attachSceneIds.toList(),
+                    enableSemanticExport = semanticAssistEnabled
                 ) { res ->
                     saving = false
                     res.onSuccess { pack ->
+                        val extra = if (pack.semanticJsonPath.isNotBlank()) " + 语义/检测JSON" else ""
                         Toast.makeText(
                             context,
-                            "保存成功：${pack.displayName} (${pack.keyframes.size} 关键帧)",
+                            "保存成功：${pack.displayName} (${pack.keyframes.size} 关键帧$extra)",
                             Toast.LENGTH_LONG
                         ).show()
                         onBack()

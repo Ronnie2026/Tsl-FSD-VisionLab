@@ -313,6 +313,7 @@ class AppContainer(context: Context) {
         lighting: String = "白天",
         allowGarageInherit: Boolean = false,
         attachSceneIds: List<String> = emptyList(),
+        enableSemanticExport: Boolean = true,
         onComplete: (Result<OrbRoutePack>) -> Unit
     ) {
         ioScope.launch {
@@ -336,7 +337,8 @@ class AppContainer(context: Context) {
                 approach = approach,
                 lighting = lighting,
                 lens = _selectedLens.value,
-                onnxEngine = onnxVisualEngine
+                onnxEngine = onnxVisualEngine,
+                enableSemanticExport = enableSemanticExport
             )
             result.onSuccess { pack ->
                 if (attachSceneIds.isNotEmpty()) {

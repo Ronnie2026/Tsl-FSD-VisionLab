@@ -1,12 +1,14 @@
 package com.tsl.fsd.visionlab
 
 import com.tsl.fsd.visionlab.engine.DlKeyframeFeatures
+import com.tsl.fsd.visionlab.engine.FrameSemanticAnalyzer
 import com.tsl.fsd.visionlab.engine.HybridVisualEngine
 import com.tsl.fsd.visionlab.engine.LowLightLevel
 import com.tsl.fsd.visionlab.engine.LowLightPreprocessor
 import com.tsl.fsd.visionlab.engine.OnnxVisualEngine
 import com.tsl.fsd.visionlab.engine.OnnxYoloDetector
 import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
+import com.tsl.fsd.visionlab.engine.SemanticKeyframeRecord
 import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.model.CommandType
@@ -241,5 +243,43 @@ class M5DeepVisionEngineTest {
         )
         val okRes = evaluateLabelHealth(healthy, 10f)
         assertTrue(okRes.first)
+    }
+
+    @Test
+    fun `frame semantic analyzer classifies quality and builds dual output json`() {
+        val goodQ = FrameSemanticAnalyzer.classifyFrameQuality(keypointCount = 240, meanLuma = 120.0, sharpnessScore = 95.0)
+        assertTrue(goodQ.suitableForKeypoint)
+        assertFalse(goodQ.isBlurry)
+        assertEquals(LowLightLevel.NORMAL, goodQ.lightLevel)
+
+        val blurryQ = FrameSemanticAnalyzer.classifyFrameQuality(keypointCount = 25, meanLuma = 35.0, sharpnessScore = 18.0)
+        assertFalse(blurryQ.suitableForKeypoint)
+        assertTrue(blurryQ.isBlurry)
+        assertEquals(LowLightLevel.DARK, blurryQ.lightLevel)
+
+        val json = FrameSemanticAnalyzer.buildSemanticDatasetJson(
+            packId = "ds_1",
+            routeId = "home_east",
+            displayName = "小区东门",
+            approach = "南向北",
+            lighting = "白天",
+            purposeNote = "下班回家进东门",
+            records = listOf(
+                SemanticKeyframeRecord(
+                    landmarkId = "gate_1",
+                    sequenceIndex = 0,
+                    videoSeconds = 4.2,
+                    command = "LEFT_TURN",
+                    directionZh = "左转",
+                    purposeNote = "下班回家进东门",
+                    quality = goodQ,
+                    detections = listOf(YoloDetection(-1, "显著地标区", 0.72f, 0.5f, 0.4f, 0.2f, 0.18f))
+                )
+            )
+        )
+        assertTrue(json.contains("\"schema_version\": \"1.0\""))
+        assertTrue(json.contains("\"opencv_salient_roi\""))
+        assertTrue(json.contains("\"intent_command\": \"LEFT_TURN\""))
+        assertTrue(json.contains("\"orb_keypoints\": 240"))
     }
 }

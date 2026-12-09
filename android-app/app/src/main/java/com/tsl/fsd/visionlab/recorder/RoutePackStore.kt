@@ -5,9 +5,11 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import java.util.Base64
 import com.tsl.fsd.visionlab.engine.DlKeyframeFeatures
+import com.tsl.fsd.visionlab.engine.FrameSemanticAnalyzer
 import com.tsl.fsd.visionlab.engine.OnnxVisualEngine
 import com.tsl.fsd.visionlab.engine.OrbFeatureEngine
 import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
+import com.tsl.fsd.visionlab.engine.SemanticKeyframeRecord
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.tsl.fsd.visionlab.model.CommandType
@@ -63,7 +65,8 @@ data class OrbRoutePack(
     val keyframes: List<OrbKeyframeTemplate>,
     val videoPath: String = "",
     val labels: List<LabelEntry> = emptyList(),
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    val semanticJsonPath: String = ""
 ) {
     val logicalRouteKey: String get() = "$routeId::$approach"
 
@@ -387,7 +390,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         approach: String = "南向北",
         lighting: String = "白天",
         lens: LensType = LensType.LENS_1X,
-        onnxEngine: OnnxVisualEngine? = null
+        onnxEngine: OnnxVisualEngine? = null,
+        enableSemanticExport: Boolean = true
     ): Result<OrbRoutePack> = runCatching {
         val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
         require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
@@ -402,6 +406,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
 
         val retriever = MediaMetadataRetriever()
         val keyframes = mutableListOf<OrbKeyframeTemplate>()
+        val semanticRecords = mutableListOf<SemanticKeyframeRecord>()
         try {
             retriever.setDataSource(context, videoUri)
 
@@ -425,6 +430,19 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         onnxEngine.extractKeyframeFeatures(entryBmp)
                     } else {
                         null
+                    }
+                    if (tpl != null && enableSemanticExport) {
+                        val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(entryBmp, orbEngine, onnxEngine, includeSemanticBoxes = true)
+                        semanticRecords += SemanticKeyframeRecord(
+                            landmarkId = tpl.id,
+                            sequenceIndex = 0,
+                            videoSeconds = entrySec,
+                            command = CommandType.NONE.wireName,
+                            directionZh = CommandType.NONE.labelZh,
+                            purposeNote = sorted.first().landmarkNote,
+                            quality = q,
+                            detections = dets
+                        )
                     }
                     entryBmp.recycle()
                     if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
@@ -457,6 +475,19 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                     } else {
                         null
                     }
+                    if (tpl != null && enableSemanticExport) {
+                        val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(bmp, orbEngine, onnxEngine, includeSemanticBoxes = true)
+                        semanticRecords += SemanticKeyframeRecord(
+                            landmarkId = tpl.id,
+                            sequenceIndex = idx + seqOffset,
+                            videoSeconds = entry.videoSeconds,
+                            command = cmd.wireName,
+                            directionZh = cmd.labelZh,
+                            purposeNote = entry.landmarkNote.trim(),
+                            quality = q,
+                            detections = dets
+                        )
+                    }
                     bmp.recycle()
                     if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
                 }
@@ -466,6 +497,24 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         }
 
         require(keyframes.isNotEmpty()) { "未能从视频抽取有效 ORB 特征点，请确认视频可读且画面纹理清晰" }
+
+        val semanticFilePath = if (enableSemanticExport && semanticRecords.isNotEmpty()) {
+            val semanticDir = File(routesDir, "semantic").apply { mkdirs() }
+            val semanticFile = File(semanticDir, "${packId}_semantic_det.json")
+            val semanticJson = FrameSemanticAnalyzer.buildSemanticDatasetJson(
+                packId = packId,
+                routeId = routeId,
+                displayName = cleanName,
+                approach = safeApproach,
+                lighting = safeLighting,
+                purposeNote = sorted.firstOrNull()?.landmarkNote.orEmpty(),
+                records = semanticRecords
+            )
+            writeTextAtomic(semanticFile, semanticJson)
+            semanticFile.absolutePath
+        } else {
+            existingPack?.semanticJsonPath.orEmpty()
+        }
 
         val resolvedVideoPath = videoPathHint.ifBlank { videoUri.toString() }
         val normalizedLabels = sorted.map { entry ->
@@ -490,7 +539,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             keyframes = keyframes,
             videoPath = resolvedVideoPath,
             labels = normalizedLabels,
-            createdAtMs = existingPack?.createdAtMs ?: System.currentTimeMillis()
+            createdAtMs = existingPack?.createdAtMs ?: System.currentTimeMillis(),
+            semanticJsonPath = semanticFilePath
         )
         savePack(pack)
         pack
@@ -652,6 +702,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             put("allow_garage_inherit", pack.allowGarageInherit)
             put("created_at_ms", pack.createdAtMs)
             put("video_path", pack.videoPath)
+            put("semantic_json_path", pack.semanticJsonPath)
             put("labels", labelsArray)
             put("fence", JSONObject().apply {
                 put("center_lat", pack.fence.centerLat)
@@ -809,7 +860,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             keyframes = keyframes,
             videoPath = obj.optString("video_path", ""),
             labels = labels,
-            createdAtMs = obj.optLong("created_at_ms", 0L)
+            createdAtMs = obj.optLong("created_at_ms", 0L),
+            semanticJsonPath = obj.optString("semantic_json_path", "")
         )
     }
 
