@@ -104,6 +104,7 @@ import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
+import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BgDark
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
@@ -112,6 +113,7 @@ import com.tsl.fsd.visionlab.ui.theme.DangerRed
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.WarnAmber
+import com.tsl.fsd.visionlab.ui.theme.WarnAmberBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -811,6 +813,25 @@ private fun DatasetEditorView(
                     Text("选择或录制视频后，可直接播放视频打点或一键整段自动抽帧。", color = TextSecondary, fontSize = 11.sp)
                 }
 
+                // 智能打标体检提醒
+                val (healthOk, healthMsg) = remember(labels, durationSec) {
+                    evaluateLabelHealth(labels, durationSec)
+                }
+                Surface(
+                    color = if (healthOk) AccentGreenBg else WarnAmberBg,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, if (healthOk) AccentCyan else WarnAmber),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = healthMsg,
+                        color = if (healthOk) AccentCyan else WarnAmber,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+
                 if (labels.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         labels.forEachIndexed { idx, entry ->
@@ -974,22 +995,85 @@ private fun DatasetEditorView(
         VideoRecorderDialog(
             outputFile = remember(name) { container.createDatasetVideoOutputFile(name.ifBlank { "dataset" }) },
             onDismiss = { showRecorderDialog = false },
-            onRecorded = { file ->
+            onRecorded = { file, marks ->
                 videoUri = Uri.fromFile(file)
                 videoPathHint = file.absolutePath
+                if (marks.isNotEmpty()) {
+                    val route = name.trim().ifBlank { "dataset" }
+                    val lensWire = container.selectedLens.value.wireName
+                    val note = datasetPurposeNote.trim()
+                    val newEntries = marks.map { (sec, cmd) ->
+                        LabelEntry(
+                            sessionId = "in_car_record",
+                            routeId = route,
+                            scenario = "road_recording",
+                            lens = lensWire,
+                            approach = approach,
+                            videoSeconds = sec,
+                            replayStep = null,
+                            direction = cmd.labelZh,
+                            command = cmd.wireName,
+                            leadTimeMs = 2500,
+                            landmarkNote = note,
+                            state = "candidate"
+                        )
+                    }
+                    labels = (labels + newEntries).sortedBy { it.videoSeconds ?: 0.0 }
+                }
                 needReextract = true
                 showRecorderDialog = false
-                Toast.makeText(context, "视频录制完成，请在下方拖动滑块标定", Toast.LENGTH_SHORT).show()
+                val msg = if (marks.isNotEmpty()) {
+                    "录制完成并已自动带入 ${marks.size} 个车内打点，可直接保存"
+                } else {
+                    "视频录制完成，可点「整段→左/右转」或播放打点"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         )
     }
 }
 
+internal fun evaluateLabelHealth(labels: List<LabelEntry>, durationSec: Float): Pair<Boolean, String> {
+    if (labels.isEmpty()) {
+        return false to "尚未打点：单弯可直接点「整段→左转/右转」；多路口请播放视频，在转弯前 2~3 秒点对应方向。"
+    }
+    val sorted = labels.sortedBy { it.videoSeconds ?: 0.0 }
+    val hasTrigger = sorted.any {
+        it.command != CommandType.NONE.wireName && it.command != CommandType.CANCEL.wireName
+    }
+    if (!hasTrigger) {
+        return false to "⚠️ 当前仅含过渡地标，请在转弯前 2~3 秒补标「左转 / 右转 / 直行」，否则经过时不会播报。"
+    }
+    if (sorted.size == 1) {
+        val sec = sorted.first().videoSeconds ?: 0.0
+        if (sec < 2.0) {
+            return false to "⚠️ 唯一标点在 ${"%.1f".format(sec)}s（2 秒内），系统无法自动向前补全前置帧，请在前段补 1 个「过渡地标」或改用「整段→…」。"
+        }
+        return true to "✓ 已标 1 个触发点（保存时将自动向前 2 秒抽取前置过渡帧）；也可手动再补 1 个「过渡地标」更稳。"
+    }
+    var maxGap = 0.0
+    for (i in 1 until sorted.size) {
+        val prev = sorted[i - 1].videoSeconds ?: 0.0
+        val cur = sorted[i].videoSeconds ?: 0.0
+        val gap = cur - prev
+        if (gap > maxGap) maxGap = gap
+    }
+    if (maxGap > 5.0) {
+        return false to "⚠️ 相邻标点最大间隔 ${"%.1f".format(maxGap)}s（超过 5 秒时序窗口），行车经过可能断开序列，建议在中间补 1 个「过渡地标」。"
+    }
+    val lastSec = sorted.last().videoSeconds ?: 0.0
+    if (durationSec > 2f && (durationSec - lastSec) < 0.8) {
+        return false to "💡 最后一个标点太靠近视频结尾（距结束不足 0.8s），若此时车已开始转弯，建议提前 1~2 秒在直行逼近段打点。"
+    }
+    return true to "✓ 标定结构健康：${sorted.size} 个连续关键点（最大间隔 ${"%.1f".format(maxGap)}s ≤ 5s），可直接保存并开「纯视觉」验证。"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoRecorderDialog(
     outputFile: File,
     onDismiss: () -> Unit,
-    onRecorded: (File) -> Unit
+    onRecorded: (File, List<Pair<Double, CommandType>>) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1009,6 +1093,8 @@ private fun VideoRecorderDialog(
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableIntStateOf(0) }
+    var recordStartMs by remember { mutableStateOf(0L) }
+    var recordedMarks by remember { mutableStateOf<List<Pair<Double, CommandType>>>(emptyList()) }
 
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -1100,12 +1186,42 @@ private fun VideoRecorderDialog(
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = "● REC ${elapsedSec}s",
+                                text = "● REC ${elapsedSec}s" + if (recordedMarks.isNotEmpty()) " · 已打点 ${recordedMarks.size}" else "",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
+                        }
+                    }
+                }
+
+                if (isRecording) {
+                    Text(
+                        text = "车内快捷打点（可选）：接近路口时顺手点一下，录完直接带入标定",
+                        color = AccentCyan,
+                        fontSize = 11.sp
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "记:过渡" to CommandType.NONE,
+                            "记:左转" to CommandType.LEFT_TURN,
+                            "记:右转" to CommandType.RIGHT_TURN,
+                            "记:直行" to CommandType.STRAIGHT
+                        ).forEach { (btnLabel, cmd) ->
+                            OutlinedButton(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                onClick = {
+                                    val sec = (((System.currentTimeMillis() - recordStartMs).coerceAtLeast(100L)) / 100.0).toInt() / 10.0
+                                    recordedMarks = recordedMarks + (sec to cmd)
+                                    Toast.makeText(context, "已记录 ${btnLabel.removePrefix("记:")} @ ${sec}s", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text(btnLabel, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -1128,6 +1244,8 @@ private fun VideoRecorderDialog(
                             if (!isRecording) {
                                 val vc = videoCaptureRef ?: return@Button
                                 val opts = FileOutputOptions.Builder(outputFile).build()
+                                recordedMarks = emptyList()
+                                recordStartMs = System.currentTimeMillis()
                                 isRecording = true
                                 activeRecording = vc.output
                                     .prepareRecording(context, opts)
@@ -1138,7 +1256,7 @@ private fun VideoRecorderDialog(
                                                 AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${ev.error}")
                                                 Toast.makeText(context, "录制失败: ${ev.error}", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                onRecorded(outputFile)
+                                                onRecorded(outputFile, recordedMarks)
                                             }
                                         }
                                     }

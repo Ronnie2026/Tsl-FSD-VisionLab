@@ -11,9 +11,11 @@ import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoFence
+import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.RoutePackStore
+import com.tsl.fsd.visionlab.ui.evaluateLabelHealth
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -217,5 +219,27 @@ class M5DeepVisionEngineTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `evaluateLabelHealth catches gap over 5s and confirms healthy sequence`() {
+        val emptyRes = evaluateLabelHealth(emptyList(), 10f)
+        assertFalse(emptyRes.first)
+
+        val tooWideGap = listOf(
+            LabelEntry(1, "s", "r", "road", "1x", "南向北", 1.0, null, "不提示", "NONE"),
+            LabelEntry(1, "s", "r", "road", "1x", "南向北", 8.5, null, "左转", "LEFT_TURN")
+        )
+        val gapRes = evaluateLabelHealth(tooWideGap, 12f)
+        assertFalse(gapRes.first)
+        assertTrue(gapRes.second.contains("5 秒"))
+
+        val healthy = listOf(
+            LabelEntry(1, "s", "r", "road", "1x", "南向北", 2.0, null, "不提示", "NONE"),
+            LabelEntry(1, "s", "r", "road", "1x", "南向北", 5.0, null, "不提示", "NONE"),
+            LabelEntry(1, "s", "r", "road", "1x", "南向北", 7.2, null, "左转", "LEFT_TURN")
+        )
+        val okRes = evaluateLabelHealth(healthy, 10f)
+        assertTrue(okRes.first)
     }
 }
