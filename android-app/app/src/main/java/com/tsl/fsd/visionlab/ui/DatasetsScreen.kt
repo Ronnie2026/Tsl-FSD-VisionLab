@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +49,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.UploadFile
@@ -378,8 +381,14 @@ private fun DatasetEditorView(
 
     var durationSec by remember { mutableFloatStateOf(0f) }
     var sliderSec by remember { mutableFloatStateOf(0f) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
-    var landmarkNote by remember { mutableStateOf("") }
+    var datasetPurposeNote by remember(initialDraft) {
+        mutableStateOf(
+            initialDraft.labels.firstOrNull()?.landmarkNote.orEmpty()
+        )
+    }
     var saving by remember { mutableStateOf(false) }
     var showRecorderDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -443,9 +452,22 @@ private fun DatasetEditorView(
         if (sliderSec > dur) sliderSec = 0f
     }
 
-    // 按时间抽帧预览（防抖 120ms）
+    // 播放期间同步进度滑块
+    LaunchedEffect(isPlaying, videoUri) {
+        if (!isPlaying) return@LaunchedEffect
+        while (isPlaying) {
+            val posMs = videoViewRef?.currentPosition ?: -1
+            if (posMs >= 0) {
+                sliderSec = (posMs / 1000f).coerceIn(0f, durationSec.coerceAtLeast(1f))
+            }
+            delay(150L)
+        }
+    }
+
+    // 暂停时按时间抽帧预览（防抖 120ms）
     val quantizedTenthSec = (sliderSec * 5f).toInt()
-    LaunchedEffect(videoUri, quantizedTenthSec) {
+    LaunchedEffect(videoUri, quantizedTenthSec, isPlaying) {
+        if (isPlaying) return@LaunchedEffect
         val uri = videoUri ?: return@LaunchedEffect
         if (durationSec <= 0f) return@LaunchedEffect
         delay(120L)
@@ -504,6 +526,13 @@ private fun DatasetEditorView(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("数据集名称（如：小区东门左转）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = datasetPurposeNote,
+                    onValueChange = { datasetPurposeNote = it },
+                    label = { Text("用途备注（可选，说明此数据集适用的场景/路段）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -608,20 +637,40 @@ private fun DatasetEditorView(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(170.dp)
+                            .height(185.dp)
                             .background(Color.Black, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        val img = previewFrame
-                        if (img != null) {
-                            Image(
-                                bitmap = img,
-                                contentDescription = "视频帧预览",
-                                contentScale = ContentScale.Fit,
+                        if (isPlaying) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        setVideoURI(videoUri)
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = false
+                                            seekTo((sliderSec * 1000f).toInt())
+                                            start()
+                                        }
+                                        setOnCompletionListener {
+                                            isPlaying = false
+                                        }
+                                        videoViewRef = this
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Text("拖动下方滑块预览视频帧", color = TextSecondary, fontSize = 12.sp)
+                            val img = previewFrame
+                            if (img != null) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = "视频帧预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text("点击下方「播放」或拖动滑块预览", color = TextSecondary, fontSize = 12.sp)
+                            }
                         }
                     }
 
@@ -635,7 +684,10 @@ private fun DatasetEditorView(
 
                     Slider(
                         value = sliderSec,
-                        onValueChange = { sliderSec = it },
+                        onValueChange = {
+                            isPlaying = false
+                            sliderSec = it
+                        },
                         valueRange = 0f..durationSec
                     )
 
@@ -643,63 +695,120 @@ private fun DatasetEditorView(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        Button(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            onClick = { sliderSec = (sliderSec - 0.5f).coerceIn(0f, durationSec) },
-                            modifier = Modifier.weight(1f)
+                            onClick = { isPlaying = !isPlaying },
+                            modifier = Modifier.weight(1.2f)
                         ) {
-                            Text("-0.5s 微调", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isPlaying) "暂停" else "播放", fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            onClick = { sliderSec = (sliderSec + 0.5f).coerceIn(0f, durationSec) },
+                            onClick = {
+                                isPlaying = false
+                                sliderSec = (sliderSec - 0.5f).coerceIn(0f, durationSec)
+                            },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("+0.5s 微调", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text("-0.5s", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            onClick = {
+                                isPlaying = false
+                                sliderSec = (sliderSec + 0.5f).coerceIn(0f, durationSec)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("+0.5s", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
-                    OutlinedTextField(
-                        value = landmarkNote,
-                        onValueChange = { landmarkNote = it },
-                        label = { Text("地标备注（可选，如：东门岗亭前）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
+                    Text("方式 A · 播放或拖动到路口瞬间直接打点：", color = TextSecondary, fontSize = 11.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "左转" to CommandType.LEFT_TURN,
                             "右转" to CommandType.RIGHT_TURN,
                             "直行" to CommandType.STRAIGHT,
-                            "仅地标" to CommandType.NONE
+                            "过渡地标" to CommandType.NONE
                         ).forEach { (btnLabel, cmd) ->
-                            Button(onClick = {
-                                val secRounded = (sliderSec * 10f).toInt() / 10.0
-                                val entry = LabelEntry(
-                                    sessionId = "dataset_editor",
-                                    routeId = name.trim().ifBlank { "dataset" },
-                                    scenario = "road_recording",
-                                    lens = container.selectedLens.value.wireName,
-                                    approach = approach,
-                                    videoSeconds = secRounded,
-                                    replayStep = null,
-                                    direction = cmd.labelZh,
-                                    command = cmd.wireName,
-                                    leadTimeMs = 2500,
-                                    landmarkNote = landmarkNote.trim(),
-                                    state = "candidate"
-                                )
-                                labels = (labels + entry).sortedBy { it.videoSeconds ?: 0.0 }
-                                landmarkNote = ""
-                                needReextract = true
-                            }) {
-                                Text("+ $btnLabel", fontSize = 12.sp)
+                            Button(
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                onClick = {
+                                    val secRounded = (sliderSec * 10f).toInt() / 10.0
+                                    val entry = LabelEntry(
+                                        sessionId = "dataset_editor",
+                                        routeId = name.trim().ifBlank { "dataset" },
+                                        scenario = "road_recording",
+                                        lens = container.selectedLens.value.wireName,
+                                        approach = approach,
+                                        videoSeconds = secRounded,
+                                        replayStep = null,
+                                        direction = cmd.labelZh,
+                                        command = cmd.wireName,
+                                        leadTimeMs = 2500,
+                                        landmarkNote = datasetPurposeNote.trim(),
+                                        state = "candidate"
+                                    )
+                                    labels = (labels + entry).sortedBy { it.videoSeconds ?: 0.0 }
+                                    needReextract = true
+                                }
+                            ) {
+                                Text("+ $btnLabel", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    Text("方式 B · 整段视频就是单一动作（免逐帧，一键自动抽帧）：", color = TextSecondary, fontSize = 11.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "整段→左转" to CommandType.LEFT_TURN,
+                            "整段→右转" to CommandType.RIGHT_TURN,
+                            "整段→直行" to CommandType.STRAIGHT
+                        ).forEach { (btnLabel, cmd) ->
+                            OutlinedButton(
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                onClick = {
+                                    val route = name.trim().ifBlank { "dataset" }
+                                    val lensWire = container.selectedLens.value.wireName
+                                    val note = datasetPurposeNote.trim()
+                                    val t1 = ((durationSec * 0.25f) * 10f).toInt() / 10.0
+                                    val t2 = ((durationSec * 0.55f) * 10f).toInt() / 10.0
+                                    val t3 = ((durationSec * 0.78f) * 10f).toInt() / 10.0
+                                    labels = listOf(t1 to CommandType.NONE, t2 to CommandType.NONE, t3 to cmd)
+                                        .distinctBy { it.first }
+                                        .map { (sec, c) ->
+                                            LabelEntry(
+                                                sessionId = "dataset_auto_seq",
+                                                routeId = route,
+                                                scenario = "road_recording",
+                                                lens = lensWire,
+                                                approach = approach,
+                                                videoSeconds = sec,
+                                                replayStep = null,
+                                                direction = c.labelZh,
+                                                command = c.wireName,
+                                                leadTimeMs = 2500,
+                                                landmarkNote = note,
+                                                state = "candidate"
+                                            )
+                                        }
+                                    needReextract = true
+                                    Toast.makeText(context, "已自动生成 ${labels.size} 个序列关键点", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text(btnLabel, fontSize = 11.sp, maxLines = 1, softWrap = false)
                             }
                         }
                     }
                 } else {
-                    Text("选择或录制视频后，可在此拖动进度条为画面标记左转/右转/直行。", color = TextSecondary, fontSize = 11.sp)
+                    Text("选择或录制视频后，可直接播放视频打点或一键整段自动抽帧。", color = TextSecondary, fontSize = 11.sp)
                 }
 
                 if (labels.isNotEmpty()) {
@@ -833,9 +942,9 @@ private fun DatasetEditorView(
             if (saving) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(18.dp).width(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在提取 ORB 特征并保存...")
+                Text("正在提取视觉特征并保存...")
             } else {
-                Text("提取 ORB 特征并保存数据集")
+                Text("提取视觉特征 (ORB+XFeat+VPR) 并保存")
             }
         }
     }
