@@ -3,7 +3,6 @@ package com.tsl.fsd.visionlab.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -11,13 +10,6 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.video.FileOutputOptions
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
-import androidx.camera.video.Recorder
-import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
-import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,11 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -74,13 +64,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
 import com.tsl.fsd.visionlab.SimScenario
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
-import com.tsl.fsd.visionlab.ui.theme.DangerRed
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.WarnAmber
@@ -93,9 +83,9 @@ fun DriveScreen(container: AppContainer) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val detectionEnabled by container.detectionEnabled.collectAsState()
     val selectedLens by container.selectedLens.collectAsState()
     val decision by container.decision.collectAsState()
-    val isRecording by container.isRecording.collectAsState()
     val gps by container.gpsSnapshot.collectAsState()
     val gatewayCfg by container.gatewayConfig.collectAsState()
     val simScenario by container.simScenario.collectAsState()
@@ -103,7 +93,6 @@ fun DriveScreen(container: AppContainer) {
     val orbReady by container.orbReady.collectAsState()
     val orbPacks by container.orbRoutePacks.collectAsState()
     val scenes by container.scenes.collectAsState()
-    val selectedSceneId by container.selectedRouteId.collectAsState()
     val lastMatchedPackLabel by container.lastMatchedPackLabel.collectAsState()
     val lastOrbStats by container.lastOrbStats.collectAsState()
     val indoorMode by container.indoorVisualTestMode.collectAsState()
@@ -140,8 +129,7 @@ fun DriveScreen(container: AppContainer) {
     }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
-    var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
-    var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var showDebug by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedLens, cameraRef) {
@@ -151,12 +139,13 @@ fun DriveScreen(container: AppContainer) {
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
         onDispose {
-            activeRecording?.stop()
+            runCatching { cameraProviderRef?.unbindAll() }
             analysisExecutor.shutdown()
         }
     }
 
-    val currentSceneName = scenes.firstOrNull { it.sceneId == selectedSceneId }?.name ?: selectedSceneId
+    val activeSceneCount = scenes.count { it.enabled }
+    val boundDatasetCount = scenes.filter { it.enabled }.flatMap { it.datasetIds }.distinct().size
 
     Column(
         modifier = Modifier
@@ -165,46 +154,61 @@ fun DriveScreen(container: AppContainer) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 顶部精简一行状态
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // 顶部实时 HUD 状态行
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "当前场景：$currentSceneName",
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
-            Surface(
-                color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentGreenBg else WarnAmberBg,
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val badgeText = when {
-                    !gatewayCfg.externalDispatchEnabled -> "语音验证"
-                    gatewayCfg.dryRun -> "互通·模拟"
-                    else -> "指令外发"
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (detectionEnabled) "实时视频识别检测 · 运行中" else "实时视频识别 · 已暂停",
+                        color = if (detectionEnabled) AccentCyan else WarnAmber,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "启用场景 $activeSceneCount 个 · 关联数据集 $boundDatasetCount 个 · 已保存共 ${orbPacks.size} 个",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
                 }
-                Text(
-                    text = badgeText,
-                    color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+                Surface(
+                    color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentGreenBg else WarnAmberBg,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber
+                    )
+                ) {
+                    val badgeText = when {
+                        !gatewayCfg.externalDispatchEnabled -> "语音验证"
+                        gatewayCfg.dryRun -> "互通·模拟"
+                        else -> "指令外发"
+                    }
+                    Text(
+                        text = badgeText,
+                        color = if (gatewayCfg.externalDispatchEnabled && !gatewayCfg.dryRun) AccentCyan else WarnAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
 
-        // 大视野 CameraX 预览 + HUD
+        // CameraX 实时视频识别窗
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(290.dp)
+                .height(310.dp)
                 .background(Color(0xFF0A1017), RoundedCornerShape(12.dp))
         ) {
             if (hasCameraPerm) {
@@ -215,15 +219,10 @@ fun DriveScreen(container: AppContainer) {
                         cameraProviderFuture.addListener({
                             runCatching {
                                 val cameraProvider = cameraProviderFuture.get()
+                                cameraProviderRef = cameraProvider
                                 val preview = Preview.Builder().build().also {
                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                 }
-                                val recorder = Recorder.Builder()
-                                    .setQualitySelector(QualitySelector.from(Quality.HD))
-                                    .build()
-                                val videoCapture = VideoCapture.withOutput(recorder)
-                                videoCaptureRef = videoCapture
-
                                 val imageAnalysis = ImageAnalysis.Builder()
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
@@ -248,11 +247,12 @@ fun DriveScreen(container: AppContainer) {
                                     lifecycleOwner,
                                     CameraSelector.DEFAULT_BACK_CAMERA,
                                     preview,
-                                    imageAnalysis,
-                                    videoCapture
+                                    imageAnalysis
                                 )
                                 cameraRef = cam
                                 runCatching { cam.cameraControl.setZoomRatio(selectedLens.zoomRatio) }
+                            }.onFailure { err ->
+                                AppLogManager.e("DriveScreen", "CameraX 检测流绑定失败", err)
                             }
                         }, ContextCompat.getMainExecutor(ctx))
                         previewView
@@ -269,7 +269,7 @@ fun DriveScreen(container: AppContainer) {
                 ) {
                     Icon(Icons.Default.Videocam, contentDescription = null, tint = AccentCyan)
                     Spacer(Modifier.height(6.dp))
-                    Text("请授权相机、定位与蓝牙以启用视觉识别与围栏激活", color = TextSecondary, fontSize = 13.sp)
+                    Text("请授权相机、定位与蓝牙以开启启动自动检测", color = TextSecondary, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = {
                         val perms = mutableListOf(
@@ -283,7 +283,7 @@ fun DriveScreen(container: AppContainer) {
                         }
                         permLauncher.launch(perms.toTypedArray())
                     }) {
-                        Text("一键授权")
+                        Text("一键授权开启检测")
                     }
                 }
             }
@@ -297,7 +297,7 @@ fun DriveScreen(container: AppContainer) {
                     .padding(10.dp)
             ) {
                 Text(
-                    text = "${selectedLens.wireName} · ${decision.geoState.labelZh}",
+                    text = "${selectedLens.wireName} · ${decision.geoState.labelZh} · ${lastMatchedPackLabel ?: "待匹配"}",
                     color = TextPrimary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -332,7 +332,7 @@ fun DriveScreen(container: AppContainer) {
                                 fontSize = 18.sp
                             )
                             Text(
-                                text = "${decision.approach} · ${(decision.confidence * 100).toInt()}%",
+                                text = "${decision.routeId} · ${decision.approach} · ${(decision.confidence * 100).toInt()}%",
                                 color = AccentCyan,
                                 fontSize = 11.sp
                             )
@@ -342,7 +342,7 @@ fun DriveScreen(container: AppContainer) {
             }
         }
 
-        // 一行主操作：倍率 + 录制
+        // 快捷控制栏：倍率 + 纯视觉测试 + 暂停/恢复检测
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -358,50 +358,22 @@ fun DriveScreen(container: AppContainer) {
                 onClick = { container.setLens(LensType.LENS_0_5X) },
                 label = { Text("0.5×") }
             )
+            FilterChip(
+                selected = indoorMode,
+                onClick = { container.setIndoorVisualTestMode(!indoorMode) },
+                label = { Text("纯视觉", fontSize = 12.sp) }
+            )
             Spacer(Modifier.weight(1f))
-            Button(
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecording) DangerRed else AccentCyan,
-                    contentColor = Color(0xFF071B17)
-                ),
-                onClick = {
-                    if (!hasCameraPerm) {
-                        permLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION))
-                        return@Button
-                    }
-                    if (!isRecording) {
-                        val sessionDir = container.startRecordingSession()
-                        val vc = videoCaptureRef
-                        if (vc != null) {
-                            val outFile = container.recorder.getVideoOutputFile(sessionDir)
-                            val opts = FileOutputOptions.Builder(outFile).build()
-                            activeRecording = vc.output
-                                .prepareRecording(context, opts)
-                                .start(ContextCompat.getMainExecutor(context)) { ev ->
-                                    if (ev is VideoRecordEvent.Finalize && ev.hasError()) {
-                                        Toast.makeText(context, "录制异常: ${ev.error}", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                        }
-                        Toast.makeText(context, "开始录制到场景「$currentSceneName」", Toast.LENGTH_SHORT).show()
-                    } else {
-                        activeRecording?.stop()
-                        activeRecording = null
-                        container.stopRecordingSession()
-                        Toast.makeText(context, "录制完成，请到「场景」页打标", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            ) {
+            OutlinedButton(onClick = { container.setDetectionEnabled(!detectionEnabled) }) {
                 Icon(
-                    imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                    imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = null
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(if (isRecording) "停止录制" else "录制视频")
+                Text(if (detectionEnabled) "暂停检测" else "开启检测", fontSize = 12.sp)
             }
         }
 
-        // 精简结果提示条
+        // 状态提示条
         val active = decision.command != CommandType.NONE
         Surface(
             color = CardDark,
@@ -409,19 +381,26 @@ fun DriveScreen(container: AppContainer) {
             border = BorderStroke(1.dp, BorderLine),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = if (active) {
-                    "✓ ${decision.command.ttsText} (${decision.approach})"
-                } else {
-                    "状态：${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "等待匹配" }}"
-                },
-                color = if (active) AccentCyan else TextSecondary,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-            )
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (active) {
+                        "✓ ${decision.command.ttsText} (${decision.routeId} · ${decision.approach})"
+                    } else {
+                        "状态：${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}"
+                    },
+                    color = if (active) AccentCyan else TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = lastOrbStats,
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
         }
 
-        // 默认折叠的调试与仿真面板
+        // 默认折叠的离线仿真验证
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
             border = BorderStroke(1.dp, BorderLine),
@@ -436,14 +415,16 @@ fun DriveScreen(container: AppContainer) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (showDebug) "▾ 收起调试与仿真" else "▸ 调试与仿真（室内模式 / ORB 参数 / 模拟器）",
+                        text = if (showDebug) "▾ 收起传感器与离线仿真" else "▸ 传感器与离线仿真验证",
                         color = TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    if (indoorMode) {
-                        Text("纯视觉已开", color = WarnAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Text(
+                        text = "ORB:${if (orbReady) "OK" else "NO"}",
+                        color = if (orbReady) AccentCyan else WarnAmber,
+                        fontSize = 11.sp
+                    )
                 }
 
                 if (showDebug) {
@@ -452,25 +433,18 @@ fun DriveScreen(container: AppContainer) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("室内纯视觉调试模式（跳过围栏）", color = TextPrimary, fontSize = 12.sp)
+                        Text("跳过围栏直接纯视觉识别（室内桌面测试）", color = TextPrimary, fontSize = 12.sp)
                         Switch(
                             checked = indoorMode,
                             onCheckedChange = { container.setIndoorVisualTestMode(it) }
                         )
                     }
                     Text(
-                        text = "引擎(${if (orbReady) "OpenCV 4.9" else "未就绪"}) · 已启用来向包: ${orbPacks.count { it.enabled && it.lens == selectedLens }} · ${lastMatchedPackLabel ?: "-"}",
-                        color = AccentCyan,
-                        fontSize = 11.sp
-                    )
-                    Text(lastOrbStats, color = TextSecondary, fontSize = 11.sp)
-                    Text(
-                        text = "GPS: ${if (gps.valid) "%.5f, %.5f".format(gps.lat, gps.lon) else "无"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
+                        text = "GPS: ${if (gps.valid) "%.5f, %.5f".format(gps.lat, gps.lon) else "无"} | 周边信号: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中分组"})",
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
-
-                    Text("室内场景仿真步进器：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("离线状态机仿真步进：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SimScenario.values().forEach { sc ->
                             FilterChip(

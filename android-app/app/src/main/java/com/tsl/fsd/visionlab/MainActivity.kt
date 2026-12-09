@@ -7,9 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,10 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.tsl.fsd.visionlab.ui.DatasetsScreen
 import com.tsl.fsd.visionlab.ui.DriveScreen
 import com.tsl.fsd.visionlab.ui.GatewayScreen
 import com.tsl.fsd.visionlab.ui.HelpDialog
-import com.tsl.fsd.visionlab.ui.ScenesWorkbenchScreen
+import com.tsl.fsd.visionlab.ui.ScenesScreen
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.BgDark
 import com.tsl.fsd.visionlab.ui.theme.CardDark
@@ -67,8 +69,9 @@ class MainActivity : ComponentActivity() {
 private fun VisionLabApp(container: AppContainer) {
     val tabs = remember {
         listOf(
-            NavTab("行车", Icons.Default.DirectionsCar),
+            NavTab("检测", Icons.Default.Videocam),
             NavTab("场景", Icons.Default.Route),
+            NavTab("数据集", Icons.Default.VideoLibrary),
             NavTab("设置", Icons.Default.Settings)
         )
     }
@@ -105,7 +108,8 @@ private fun VisionLabApp(container: AppContainer) {
         Box(modifier = Modifier.padding(innerPadding)) {
             when (currentTab) {
                 0 -> DriveScreen(container)
-                1 -> ScenesWorkbenchScreen(container)
+                1 -> ScenesScreen(container)
+                2 -> DatasetsScreen(container)
                 else -> GatewayScreen(container)
             }
         }

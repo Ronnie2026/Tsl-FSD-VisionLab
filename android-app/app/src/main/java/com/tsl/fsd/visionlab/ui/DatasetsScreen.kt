@@ -1,0 +1,901 @@
+package com.tsl.fsd.visionlab.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.gateway.PcLanSyncClient
+import com.tsl.fsd.visionlab.logging.AppLogManager
+import com.tsl.fsd.visionlab.model.CommandType
+import com.tsl.fsd.visionlab.model.LabelEntry
+import com.tsl.fsd.visionlab.recorder.OrbRoutePack
+import com.tsl.fsd.visionlab.ui.theme.AccentCyan
+import com.tsl.fsd.visionlab.ui.theme.BgDark
+import com.tsl.fsd.visionlab.ui.theme.BorderLine
+import com.tsl.fsd.visionlab.ui.theme.CardDark
+import com.tsl.fsd.visionlab.ui.theme.CardElevated
+import com.tsl.fsd.visionlab.ui.theme.DangerRed
+import com.tsl.fsd.visionlab.ui.theme.TextPrimary
+import com.tsl.fsd.visionlab.ui.theme.TextSecondary
+import com.tsl.fsd.visionlab.ui.theme.WarnAmber
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private data class DatasetDraft(
+    val editingPackId: String? = null,
+    val name: String = "",
+    val approach: String = "南向北",
+    val lighting: String = "白天",
+    val allowGarageInherit: Boolean = false,
+    val videoUri: Uri? = null,
+    val videoPathHint: String = "",
+    val labels: List<LabelEntry> = emptyList(),
+    val labelsOrVideoModified: Boolean = true
+)
+
+@Composable
+fun DatasetsScreen(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val datasets by container.orbRoutePacks.collectAsState()
+    val scenes by container.scenes.collectAsState()
+
+    var draft by remember { mutableStateOf<DatasetDraft?>(null) }
+    var deleteConfirmTarget by remember { mutableStateOf<OrbRoutePack?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+
+    val activeDraft = draft
+    if (activeDraft != null) {
+        DatasetEditorView(
+            container = container,
+            initialDraft = activeDraft,
+            onBack = { draft = null }
+        )
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 顶部栏：新建数据集 + 扫码导入 PC 预标注
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("数据集管理 (${datasets.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("新建名称、录制视频、标定转向点并保存", color = TextSecondary, fontSize = 11.sp)
+                }
+                Button(onClick = { draft = DatasetDraft() }) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("新建数据集")
+                }
+            }
+
+            OutlinedButton(
+                onClick = { showQrScanner = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("扫码导入 PC 预标注并新建数据集", fontSize = 12.sp)
+            }
+
+            if (datasets.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardDark),
+                    border = BorderStroke(1.dp, BorderLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "暂无数据集。点击右上角「新建数据集」即可录制视频并标定左右转关键帧。",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+
+            datasets.forEach { ds ->
+                val linkedSceneNames = scenes.filter { ds.packId in it.datasetIds }.map { it.name }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = CardDark),
+                    border = BorderStroke(1.dp, BorderLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ds.displayName, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = "${ds.approach} · ${ds.lighting} · ${ds.lens.wireName}${if (ds.allowGarageInherit) " · 支持地库续接" else ""}",
+                                    color = AccentCyan,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Row {
+                                IconButton(onClick = {
+                                    val uri = ds.videoPath.takeIf { it.isNotBlank() }?.let { raw ->
+                                        runCatching {
+                                            if (raw.startsWith("/")) Uri.fromFile(File(raw)) else Uri.parse(raw)
+                                        }.getOrNull()
+                                    }
+                                    draft = DatasetDraft(
+                                        editingPackId = ds.packId,
+                                        name = ds.displayName,
+                                        approach = ds.approach,
+                                        lighting = ds.lighting,
+                                        allowGarageInherit = ds.allowGarageInherit,
+                                        videoUri = uri,
+                                        videoPathHint = ds.videoPath,
+                                        labels = ds.labels,
+                                        labelsOrVideoModified = false
+                                    )
+                                }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "编辑", tint = AccentCyan)
+                                }
+                                IconButton(onClick = { deleteConfirmTarget = ds }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = DangerRed)
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "特征：${ds.keyframes.size} 关键帧 / ${ds.totalKeypoints()} ORB特征点 · 触发：${ds.triggerSummary()}",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = if (linkedSceneNames.isEmpty()) {
+                                "尚未加入任何场景（可前往「场景」页加入）"
+                            } else {
+                                "已加入场景：${linkedSceneNames.joinToString("、")}"
+                            },
+                            color = if (linkedSceneNames.isEmpty()) WarnAmber else AccentCyan,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onDismiss = { showQrScanner = false },
+            onQrDecoded = { rawText ->
+                showQrScanner = false
+                val target = PcLanSyncClient.parseQrSyncTarget(rawText)
+                if (target == null) {
+                    Toast.makeText(context, "未识别到 PC 局域网同步地址", Toast.LENGTH_SHORT).show()
+                    return@QrScannerDialog
+                }
+                scope.launch {
+                    val fetched = PcLanSyncClient.fetchLatestLabels(target.labelsUrl)
+                    fetched.onSuccess { jsonText ->
+                        runCatching { LabelEntry.parseFromJsonString(jsonText) }
+                            .onSuccess { imported ->
+                                val first = imported.firstOrNull()
+                                draft = DatasetDraft(
+                                    name = first?.routeId ?: "PC预标注导入",
+                                    approach = first?.approach ?: "南向北",
+                                    labels = imported,
+                                    labelsOrVideoModified = true
+                                )
+                                Toast.makeText(context, "已导入 ${imported.size} 条 PC 预标注，请选配视频后保存", Toast.LENGTH_LONG).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, "预标注 JSON 解析失败: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                    }.onFailure { err ->
+                        Toast.makeText(context, "拉取 PC 数据失败: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
+
+    deleteConfirmTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmTarget = null },
+            title = { Text("删除数据集「${target.displayName}」？") },
+            text = { Text("删除后将移除该数据集及 ORB 特征文件，并自动从已关联的场景中取消引用。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    container.deleteDataset(target.packId)
+                    deleteConfirmTarget = null
+                    Toast.makeText(context, "已删除数据集「${target.displayName}」", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("确认删除", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmTarget = null }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DatasetEditorView(
+    container: AppContainer,
+    initialDraft: DatasetDraft,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var name by remember(initialDraft) { mutableStateOf(initialDraft.name) }
+    var approach by remember(initialDraft) { mutableStateOf(initialDraft.approach) }
+    var lighting by remember(initialDraft) { mutableStateOf(initialDraft.lighting) }
+    var allowGarage by remember(initialDraft) { mutableStateOf(initialDraft.allowGarageInherit) }
+    var videoUri by remember(initialDraft) { mutableStateOf(initialDraft.videoUri) }
+    var videoPathHint by remember(initialDraft) { mutableStateOf(initialDraft.videoPathHint) }
+    var labels by remember(initialDraft) { mutableStateOf(initialDraft.labels) }
+    var needReextract by remember(initialDraft) { mutableStateOf(initialDraft.labelsOrVideoModified) }
+
+    var durationSec by remember { mutableFloatStateOf(0f) }
+    var sliderSec by remember { mutableFloatStateOf(0f) }
+    var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var landmarkNote by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var showRecorderDialog by remember { mutableStateOf(false) }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            videoUri = uri
+            videoPathHint = uri.toString()
+            needReextract = true
+        }
+    }
+
+    val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                LabelEntry.parseFromJsonString(text)
+            }.onSuccess { imported ->
+                labels = labels + imported
+                needReextract = true
+                Toast.makeText(context, "已叠加 ${imported.size} 条 JSON 标定", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, "JSON 解析失败: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // 读取视频总时长
+    LaunchedEffect(videoUri) {
+        val uri = videoUri ?: run {
+            durationSec = 0f
+            previewFrame = null
+            return@LaunchedEffect
+        }
+        val dur = withContext(Dispatchers.IO) {
+            runCatching {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(context, uri)
+                    val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    (ms / 1000f).coerceAtLeast(1f)
+                } finally {
+                    runCatching { r.release() }
+                }
+            }.getOrDefault(0f)
+        }
+        durationSec = dur
+        if (sliderSec > dur) sliderSec = 0f
+    }
+
+    // 按时间抽帧预览（防抖 120ms）
+    val quantizedTenthSec = (sliderSec * 5f).toInt()
+    LaunchedEffect(videoUri, quantizedTenthSec) {
+        val uri = videoUri ?: return@LaunchedEffect
+        if (durationSec <= 0f) return@LaunchedEffect
+        delay(120L)
+        val bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(context, uri)
+                    r.getFrameAtTime((sliderSec * 1_000_000f).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } finally {
+                    runCatching { r.release() }
+                }
+            }.getOrNull()
+        }
+        previewFrame = bmp?.asImageBitmap()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 顶部返回与标题
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = AccentCyan)
+            }
+            Text(
+                text = if (initialDraft.editingPackId == null) "新建标定数据集" else "编辑数据集",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        }
+
+        // 1. 数据集名称与属性
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("1. 数据集名称与环境属性", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("数据集名称（如：小区东门左转）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = approach,
+                    onValueChange = { approach = it },
+                    label = { Text("来向说明") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("南向北", "北向南", "进地库", "出地库").forEach { opt ->
+                        FilterChip(selected = approach == opt, onClick = { approach = opt }, label = { Text(opt, fontSize = 11.sp) })
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("白天", "阴天", "夜间", "地库弱光").forEach { opt ->
+                        FilterChip(selected = lighting == opt, onClick = { lighting = opt }, label = { Text(opt, fontSize = 11.sp) })
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("地库失锁允许视觉续接", color = TextSecondary, fontSize = 12.sp)
+                    Switch(checked = allowGarage, onCheckedChange = { allowGarage = it })
+                }
+            }
+        }
+
+        // 2. 录制或选择视频
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("2. 录制或导入视频", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { showRecorderDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.FiberManualRecord, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("录制视频", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { videoPicker.launch("video/*") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.VideoFile, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("选已有视频", fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    text = if (videoUri != null) {
+                        "已选视频：${videoPathHint.takeLast(36)} · 时长 ${"%.1f".format(durationSec)}s"
+                    } else {
+                        "尚未选择视频，请录制新视频或选择手机已有视频"
+                    },
+                    color = if (videoUri != null) AccentCyan else WarnAmber,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // 3. 标定视频
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("3. 标定视频关键点 (${labels.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    OutlinedButton(onClick = { jsonPicker.launch("application/json") }) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("导入 JSON", fontSize = 11.sp)
+                    }
+                }
+
+                if (videoUri != null && durationSec > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .background(Color.Black, RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val img = previewFrame
+                        if (img != null) {
+                            Image(
+                                bitmap = img,
+                                contentDescription = "视频帧预览",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("拖动下方滑块预览视频帧", color = TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("当前时间：${"%.1f".format(sliderSec)}s", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("总长：${"%.1f".format(durationSec)}s", color = TextSecondary, fontSize = 12.sp)
+                    }
+
+                    Slider(
+                        value = sliderSec,
+                        onValueChange = { sliderSec = it },
+                        valueRange = 0f..durationSec
+                    )
+
+                    OutlinedTextField(
+                        value = landmarkNote,
+                        onValueChange = { landmarkNote = it },
+                        label = { Text("地标备注（可选，如：东门岗亭前）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "左转" to CommandType.LEFT_TURN,
+                            "右转" to CommandType.RIGHT_TURN,
+                            "直行" to CommandType.STRAIGHT,
+                            "仅地标" to CommandType.NONE
+                        ).forEach { (btnLabel, cmd) ->
+                            Button(onClick = {
+                                val secRounded = (sliderSec * 10f).toInt() / 10.0
+                                val entry = LabelEntry(
+                                    sessionId = "dataset_editor",
+                                    routeId = name.trim().ifBlank { "dataset" },
+                                    scenario = "road_recording",
+                                    lens = container.selectedLens.value.wireName,
+                                    approach = approach,
+                                    videoSeconds = secRounded,
+                                    replayStep = null,
+                                    direction = cmd.labelZh,
+                                    command = cmd.wireName,
+                                    leadTimeMs = 2500,
+                                    landmarkNote = landmarkNote.trim(),
+                                    state = "candidate"
+                                )
+                                labels = (labels + entry).sortedBy { it.videoSeconds ?: 0.0 }
+                                landmarkNote = ""
+                                needReextract = true
+                            }) {
+                                Text("+ $btnLabel", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                } else {
+                    Text("选择或录制视频后，可在此拖动进度条为画面标记左转/右转/直行。", color = TextSecondary, fontSize = 11.sp)
+                }
+
+                if (labels.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        labels.forEachIndexed { idx, entry ->
+                            Surface(
+                                color = CardElevated,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, BorderLine),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        entry.videoSeconds?.let { sec ->
+                                            if (sec.toFloat() <= durationSec) sliderSec = sec.toFloat()
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "@ ${"%.1f".format(entry.videoSeconds ?: 0.0)}s · ${entry.direction} ${if (entry.landmarkNote.isNotBlank()) "· ${entry.landmarkNote}" else ""}",
+                                        color = TextPrimary,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = {
+                                        labels = labels.toMutableList().apply { removeAt(idx) }
+                                        needReextract = true
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "删除标定", tint = DangerRed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. 保存操作
+        if (initialDraft.editingPackId != null && !needReextract) {
+            OutlinedButton(
+                enabled = !saving && name.trim().isNotEmpty(),
+                onClick = {
+                    val updated = container.updateDatasetMetadata(
+                        packId = initialDraft.editingPackId,
+                        newName = name.trim(),
+                        approach = approach,
+                        lighting = lighting,
+                        allowGarageInherit = allowGarage
+                    )
+                    if (updated != null) {
+                        Toast.makeText(context, "已保存数据集信息", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("仅保存名称与属性")
+            }
+        }
+
+        Button(
+            enabled = !saving && name.trim().isNotEmpty() && videoUri != null && labels.isNotEmpty(),
+            onClick = {
+                val targetUri = videoUri ?: return@Button
+                saving = true
+                container.saveDataset(
+                    existingPackId = initialDraft.editingPackId,
+                    datasetName = name.trim(),
+                    videoUri = targetUri,
+                    videoPathHint = videoPathHint,
+                    labels = labels,
+                    approach = approach,
+                    lighting = lighting,
+                    allowGarageInherit = allowGarage
+                ) { res ->
+                    saving = false
+                    res.onSuccess { pack ->
+                        Toast.makeText(
+                            context,
+                            "保存成功：${pack.displayName} (${pack.keyframes.size} 关键帧)",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onBack()
+                    }.onFailure { err ->
+                        Toast.makeText(context, "保存失败：${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (saving) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(18.dp).width(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("正在提取 ORB 特征并保存...")
+            } else {
+                Text("提取 ORB 特征并保存数据集")
+            }
+        }
+    }
+
+    if (showRecorderDialog) {
+        VideoRecorderDialog(
+            outputFile = remember(name) { container.createDatasetVideoOutputFile(name.ifBlank { "dataset" }) },
+            onDismiss = { showRecorderDialog = false },
+            onRecorded = { file ->
+                videoUri = Uri.fromFile(file)
+                videoPathHint = file.absolutePath
+                needReextract = true
+                showRecorderDialog = false
+                Toast.makeText(context, "视频录制完成，请在下方拖动滑块标定", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun VideoRecorderDialog(
+    outputFile: File,
+    onDismiss: () -> Unit,
+    onRecorded: (File) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasCameraPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCameraPerm = granted
+    }
+
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            elapsedSec = 0
+            while (isRecording) {
+                delay(1000L)
+                elapsedSec++
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { activeRecording?.stop() }
+            runCatching { cameraProviderRef?.unbindAll() }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (!isRecording) onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = BgDark,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("录制数据集视频", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .background(Color.Black, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (hasCameraPerm) {
+                        AndroidView(
+                            factory = { ctx ->
+                                val previewView = PreviewView(ctx)
+                                val future = ProcessCameraProvider.getInstance(ctx)
+                                future.addListener({
+                                    runCatching {
+                                        val provider = future.get()
+                                        cameraProviderRef = provider
+                                        val preview = Preview.Builder().build().also {
+                                            it.setSurfaceProvider(previewView.surfaceProvider)
+                                        }
+                                        val recorder = Recorder.Builder()
+                                            .setQualitySelector(QualitySelector.from(Quality.HD))
+                                            .build()
+                                        val vc = VideoCapture.withOutput(recorder)
+                                        videoCaptureRef = vc
+                                        provider.unbindAll()
+                                        provider.bindToLifecycle(
+                                            lifecycleOwner,
+                                            CameraSelector.DEFAULT_BACK_CAMERA,
+                                            preview,
+                                            vc
+                                        )
+                                    }.onFailure { err ->
+                                        AppLogManager.e("VideoRecorderDialog", "录像相机绑定失败", err)
+                                    }
+                                }, ContextCompat.getMainExecutor(ctx))
+                                previewView
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("需要相机权限以录制视频", color = TextSecondary, fontSize = 13.sp)
+                            Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
+                                Text("授予相机权限")
+                            }
+                        }
+                    }
+                    if (isRecording) {
+                        Surface(
+                            color = DangerRed,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "● REC ${elapsedSec}s",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        enabled = !isRecording,
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("取消")
+                    }
+                    Button(
+                        enabled = hasCameraPerm && videoCaptureRef != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRecording) DangerRed else AccentCyan,
+                            contentColor = if (isRecording) Color.White else Color(0xFF071B17)
+                        ),
+                        onClick = {
+                            if (!isRecording) {
+                                val vc = videoCaptureRef ?: return@Button
+                                val opts = FileOutputOptions.Builder(outputFile).build()
+                                isRecording = true
+                                activeRecording = vc.output
+                                    .prepareRecording(context, opts)
+                                    .start(ContextCompat.getMainExecutor(context)) { ev ->
+                                        if (ev is VideoRecordEvent.Finalize) {
+                                            isRecording = false
+                                            if (ev.hasError()) {
+                                                AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${ev.error}")
+                                                Toast.makeText(context, "录制失败: ${ev.error}", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                onRecorded(outputFile)
+                                            }
+                                        }
+                                    }
+                            } else {
+                                activeRecording?.stop()
+                                activeRecording = null
+                            }
+                        },
+                        modifier = Modifier.weight(1.5f)
+                    ) {
+                        Icon(if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isRecording) "停止并采用" else "开始录制")
+                    }
+                }
+            }
+        }
+    }
+}

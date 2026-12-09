@@ -39,28 +39,35 @@ data class HelpSection(
 )
 
 object HelpGuideContent {
-    const val GUIDE_VERSION = "v0.8 · 极简场景版"
+    const val GUIDE_VERSION = "v0.9 · 四模块极简版"
 
     val sections: List<HelpSection> = listOf(
         HelpSection(
-            title = "第 1 步 · 建场景（在「场景」页）",
+            title = "1. 设置 · 提醒与信标分组",
             bullets = listOf(
-                "选一个默认场景（如「小区东门」「公司地库」），或点「+ 新建场景」创建你常走的路口。",
-                "同一场景可以加入多条来向（南向北/北向南/进地库）与不同光线（白天/夜间），互不覆盖。"
+                "在「设置」第 2 栏点击「新建」创建信标分组（如公司 B2 通道），点击「搜索信标」扫描周围 Wi-Fi/BLE 并加入分组。",
+                "在第 1 栏可设置转向语音、激活语音提醒以及 ESP32/WebSocket 外部互通开关；第 3 栏可查看并导出运行与崩溃日志。"
             )
         ),
         HelpSection(
-            title = "第 2 步 · 往场景里加数据",
+            title = "2. 数据集 · 新建 / 录视频 / 标定 / 保存",
             bullets = listOf(
-                "加信标：点「加入信标」勾选周边 Wi-Fi 或蓝牙信标。地面靠 GPS 围栏激活，地库无 GPS 靠信标激活，陌生地库绝不误报。",
-                "加标注：在「行车」页录完视频后，点「+ 视频打标加入」或「+ 扫码/文件导入」把多方向转向点提取 ORB 加入本场景。"
+                "在「数据集」页点击「新建数据集」，填写名称、来向与光线后，可现场「录制视频」或「选已有视频」。",
+                "拖动视频时间滑块查看画面帧，标记左转 / 右转 / 直行时间点后保存提取 ORB 特征；也支持对已有数据集随时编辑或删除。"
             )
         ),
         HelpSection(
-            title = "第 3 步 · 行车与外部互通",
+            title = "3. 场景 · 关联信标分组与数据集",
             bullets = listOf(
-                "在「行车」页固定好手机即可自动识别并语音播报；室内桌面测试可展开底部「调试与仿真」打开纯视觉模式。",
-                "确认语音准确后，在「设置」页打开「外部互通」即可把 L/R/S 指令发给车机或 ESP32（默认开启 Dry-Run 安全保护）。"
+                "在「场景」页罗列已有场景或「新建场景」。",
+                "点击「2.1 关联辅助定位信标」勾选设置里建好的信标分组，点击「2.2 加入标定数据集」加入对应来向/光线的数据集。"
+            )
+        ),
+        HelpSection(
+            title = "4. 检测 · 启动即识别",
+            bullets = listOf(
+                "App 启动默认停留在「检测」页并自动开启实时视频识别，匹配命中已启用的场景后立即语音播报并按开关决定是否外发指令。",
+                "室内桌面调试时可点击「纯视觉」跳过地理与信标围栏限制直接测试 ORB 画面匹配。"
             )
         )
     )
@@ -91,7 +98,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("3 步极简上手指南", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("4 模块极简上手指南", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "关闭", tint = TextPrimary)
                     }

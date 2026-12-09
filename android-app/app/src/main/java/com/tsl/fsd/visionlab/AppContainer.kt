@@ -21,6 +21,7 @@ import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.model.RouteDefinition
 import com.tsl.fsd.visionlab.model.SessionInfo
+import com.tsl.fsd.visionlab.recorder.BeaconGroup
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.RoutePackStore
 import com.tsl.fsd.visionlab.recorder.SceneRecord
@@ -40,6 +41,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class SimScenario(val id: String, val label: String) {
     HOME("home", "小区东门 · 允许左转"),
@@ -67,16 +71,22 @@ class AppContainer(context: Context) {
     private val _orbRoutePacks = MutableStateFlow<List<OrbRoutePack>>(routePackStore.loadAllPacks())
     val orbRoutePacks: StateFlow<List<OrbRoutePack>> = _orbRoutePacks.asStateFlow()
 
+    private val _beaconGroups = MutableStateFlow<List<BeaconGroup>>(routePackStore.loadAllBeaconGroups())
+    val beaconGroups: StateFlow<List<BeaconGroup>> = _beaconGroups.asStateFlow()
+
     private val _scenes = MutableStateFlow<List<SceneRecord>>(routePackStore.loadAllScenes())
     val scenes: StateFlow<List<SceneRecord>> = _scenes.asStateFlow()
+
+    private val _detectionEnabled = MutableStateFlow(true)
+    val detectionEnabled: StateFlow<Boolean> = _detectionEnabled.asStateFlow()
 
     private val _selectedRouteId = MutableStateFlow(_scenes.value.firstOrNull()?.sceneId ?: "home_east")
     val selectedRouteId: StateFlow<String> = _selectedRouteId.asStateFlow()
 
-    private val _lastMatchedPackLabel = MutableStateFlow<String?>("自动多来向匹配中")
+    private val _lastMatchedPackLabel = MutableStateFlow<String?>("等待激活识别")
     val lastMatchedPackLabel: StateFlow<String?> = _lastMatchedPackLabel.asStateFlow()
 
-    private val _lastOrbStats = MutableStateFlow("OpenCV ORB 就绪，等待发布本机多来向路线包")
+    private val _lastOrbStats = MutableStateFlow("视频检测已就绪，请先在「场景」关联信标分组与数据集")
     val lastOrbStats: StateFlow<String> = _lastOrbStats.asStateFlow()
 
     private val _indoorVisualTestMode = MutableStateFlow(false)
@@ -136,6 +146,14 @@ class AppContainer(context: Context) {
         )
     }
 
+    fun setDetectionEnabled(enabled: Boolean) {
+        _detectionEnabled.value = enabled
+        AppLogManager.i("AppContainer", if (enabled) "开启实时视频检测" else "暂停实时视频检测")
+        if (!enabled) {
+            _lastOrbStats.value = "视频检测已手动暂停"
+        }
+    }
+
     fun setIndoorVisualTestMode(enabled: Boolean) {
         _indoorVisualTestMode.value = enabled
         stateMachine.resetSession()
@@ -156,18 +174,166 @@ class AppContainer(context: Context) {
         val created = routePackStore.createOrUpdateScene(sceneId, cleanName)
         _scenes.value = routePackStore.loadAllScenes()
         _selectedRouteId.value = created.sceneId
+        AppLogManager.i("AppContainer", "新建场景: ${created.name} (${created.sceneId})")
         return created
+    }
+
+    fun toggleSceneEnabled(sceneId: String, enabled: Boolean) {
+        routePackStore.toggleSceneEnabled(sceneId, enabled)
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "场景状态切换: $sceneId -> enabled=$enabled")
+    }
+
+    fun updateSceneBeaconGroups(sceneId: String, groupIds: List<String>) {
+        routePackStore.setSceneBeaconGroups(sceneId, groupIds)
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "场景 $sceneId 关联信标分组: ${groupIds.size} 组")
+    }
+
+    fun updateSceneDatasets(sceneId: String, datasetIds: List<String>) {
+        routePackStore.setSceneDatasets(sceneId, datasetIds)
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "场景 $sceneId 关联数据集: ${datasetIds.size} 个")
     }
 
     fun deleteScene(sceneId: String) {
         routePackStore.deleteScene(sceneId)
         val loaded = routePackStore.loadAllScenes()
         _scenes.value = loaded
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
         if (_selectedRouteId.value == sceneId) {
             _selectedRouteId.value = loaded.firstOrNull()?.sceneId ?: "home_east"
         }
         stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "已删除场景: $sceneId")
+    }
+
+    // -------------------- 信标分组 CRUD --------------------
+
+    fun createBeaconGroup(name: String): BeaconGroup {
+        val created = routePackStore.createBeaconGroup(name)
+        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
+        AppLogManager.i("AppContainer", "新建信标分组: ${created.name} (${created.groupId})")
+        return created
+    }
+
+    fun renameBeaconGroup(groupId: String, newName: String) {
+        routePackStore.renameBeaconGroup(groupId, newName)
+        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
+    }
+
+    fun addBeaconsToGroup(groupId: String, wifiIds: Set<String>, bleIds: Set<String>) {
+        val target = _beaconGroups.value.firstOrNull { it.groupId == groupId } ?: return
+        val nextWifi = target.wifiBssids + wifiIds.map { it.trim().uppercase() }.filter { it.isNotEmpty() }
+        val nextBle = target.bleAddresses + bleIds.map { it.trim().uppercase() }.filter { it.isNotEmpty() }
+        routePackStore.updateBeaconGroupMembers(groupId, nextWifi, nextBle)
+        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "分组 ${target.name} 加入信标: Wi-Fi=${nextWifi.size}, BLE=${nextBle.size}")
+    }
+
+    fun removeBeaconFromGroup(groupId: String, beaconId: String, isWifi: Boolean) {
+        val target = _beaconGroups.value.firstOrNull { it.groupId == groupId } ?: return
+        val cleanId = beaconId.trim().uppercase()
+        val nextWifi = if (isWifi) target.wifiBssids - cleanId else target.wifiBssids
+        val nextBle = if (!isWifi) target.bleAddresses - cleanId else target.bleAddresses
+        routePackStore.updateBeaconGroupMembers(groupId, nextWifi, nextBle)
+        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
+        stateMachine.resetSession()
+    }
+
+    fun deleteBeaconGroup(groupId: String) {
+        routePackStore.deleteBeaconGroup(groupId)
+        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "已删除信标分组: $groupId")
+    }
+
+    // -------------------- 数据集录制与标定 CRUD --------------------
+
+    fun createDatasetVideoOutputFile(datasetName: String): File {
+        val dir = File(appContext.filesDir, "datasets_videos").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val safeName = datasetName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "dataset" }
+        return File(dir, "${stamp}_${safeName}.mp4")
+    }
+
+    fun saveDataset(
+        existingPackId: String? = null,
+        datasetName: String,
+        videoUri: Uri,
+        videoPathHint: String = "",
+        labels: List<LabelEntry>,
+        approach: String = "南向北",
+        lighting: String = "白天",
+        allowGarageInherit: Boolean = false,
+        onComplete: (Result<OrbRoutePack>) -> Unit
+    ) {
+        ioScope.launch {
+            val gps = gpsSnapshot.value
+            val existing = existingPackId?.let { id -> _orbRoutePacks.value.firstOrNull { it.packId == id } }
+            val fence = existing?.fence ?: if (gps.valid) {
+                GeoFence(gps.lat, gps.lon, 150.0)
+            } else {
+                GeoFence(31.2304, 121.4737, 150.0)
+            }
+            val result = routePackStore.saveDatasetFromVideo(
+                context = appContext,
+                orbEngine = orbEngine,
+                existingPackId = existingPackId,
+                datasetName = datasetName,
+                videoUri = videoUri,
+                videoPathHint = videoPathHint,
+                labels = labels,
+                fence = fence,
+                allowGarageInherit = allowGarageInherit,
+                approach = approach,
+                lighting = lighting,
+                lens = _selectedLens.value
+            )
+            result.onSuccess { pack ->
+                _orbReady.value = orbEngine.isReady
+                _orbRoutePacks.value = routePackStore.loadAllPacks()
+                _scenes.value = routePackStore.loadAllScenes()
+                _lastOrbStats.value = "数据集「${pack.displayName}」已保存: ${pack.keyframes.size} 关键帧"
+                AppLogManager.i(
+                    "AppContainer",
+                    "保存标定数据集成功: ${pack.displayName}, packId=${pack.packId}, 关键帧=${pack.keyframes.size}"
+                )
+            }.onFailure { err ->
+                AppLogManager.e("AppContainer", "保存标定数据集失败: $datasetName", err)
+            }
+            withContext(Dispatchers.Main) {
+                onComplete(result)
+            }
+        }
+    }
+
+    fun updateDatasetMetadata(
+        packId: String,
+        newName: String,
+        approach: String,
+        lighting: String,
+        allowGarageInherit: Boolean
+    ): OrbRoutePack? {
+        val updated = routePackStore.updateDatasetMetadata(packId, newName, approach, lighting, allowGarageInherit)
+        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        stateMachine.resetSession()
+        if (updated != null) {
+            AppLogManager.i("AppContainer", "更新数据集信息: ${updated.displayName} ($packId)")
+        }
+        return updated
+    }
+
+    fun deleteDataset(packId: String) {
+        routePackStore.deleteDataset(packId)
+        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "已删除数据集: $packId")
     }
 
     fun toggleOrbPackEnabled(packId: String, enabled: Boolean) {
@@ -280,40 +446,65 @@ class AppContainer(context: Context) {
         if (_isRecording.value) {
             recorder.appendTelemetry(now, lens, gps.valid, gps.lat, gps.lon, gps.accuracyM)
         }
+        if (!_detectionEnabled.value) {
+            return
+        }
 
-        val enabledPacks = _orbRoutePacks.value.filter { it.enabled && it.lens == lens }
-        if (enabledPacks.isNotEmpty() && orbEngine.init()) {
+        val allPacksById = _orbRoutePacks.value.associateBy { it.packId }
+        val groups = _beaconGroups.value
+        val activeScenes = _scenes.value.filter { it.enabled }
+
+        data class ActiveCandidate(
+            val scene: SceneRecord,
+            val pack: OrbRoutePack,
+            val indoorFence: IndoorBeaconFence
+        )
+
+        val sceneBoundCandidates = activeScenes.flatMap { scene ->
+            val effectiveFence = RoutePackStore.resolveEffectiveIndoorFence(scene, groups)
+            scene.datasetIds.mapNotNull { dsId ->
+                val pack = allPacksById[dsId]
+                if (pack != null && pack.enabled && pack.lens == lens) {
+                    ActiveCandidate(scene, pack, effectiveFence)
+                } else {
+                    null
+                }
+            }
+        }
+
+        if (sceneBoundCandidates.isNotEmpty() && orbEngine.init()) {
             _orbReady.value = true
             val scanSnap = indoorScanSnapshot.value
-            val beaconScores = enabledPacks.associate { pack ->
-                pack.packId to IndoorBeaconMatcher.evaluateFence(pack.indoorFence, scanSnap)
+            val beaconScores = sceneBoundCandidates.associate { item ->
+                val key = "${item.scene.sceneId}::${item.pack.packId}"
+                key to IndoorBeaconMatcher.evaluateFence(item.indoorFence, scanSnap)
             }
             val bestScoreHit = beaconScores.values.filter { it.matched }.maxByOrNull { it.totalScore }
             _matchedIndoorBeaconText.value = bestScoreHit?.summary
 
-            // 按地面 GPS 围栏 OR 室内 Wi-Fi/BLE 信标加权围栏初筛候选来向包（室内纯视觉调试模式除外）
-            val candidatePacks = when {
-                _indoorVisualTestMode.value -> enabledPacks
-                else -> enabledPacks.filter { pack ->
+            val candidateList = when {
+                _indoorVisualTestMode.value -> sceneBoundCandidates
+                else -> sceneBoundCandidates.filter { item ->
                     val inGps = gps.valid && VisionStateMachine.haversineDistanceMeters(
                         gps.lat,
                         gps.lon,
-                        pack.fence.centerLat,
-                        pack.fence.centerLon
-                    ) <= pack.fence.radiusMeters
-                    val inBeacon = beaconScores[pack.packId]?.matched == true
-                    inGps || inBeacon || (!gps.valid && pack.allowGarageInherit)
+                        item.pack.fence.centerLat,
+                        item.pack.fence.centerLon
+                    ) <= item.pack.fence.radiusMeters
+                    val key = "${item.scene.sceneId}::${item.pack.packId}"
+                    val inBeacon = beaconScores[key]?.matched == true
+                    inGps || inBeacon || (!gps.valid && item.pack.allowGarageInherit)
                 }
             }
 
-            if (candidatePacks.isEmpty()) {
+            if (candidateList.isEmpty()) {
                 val out = DecisionOutput(
                     command = CommandType.NONE,
                     geoState = if (gps.valid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
                     suppressReason = if (gps.valid) "out_of_fence" else "gps_lost_unverified"
                 )
                 updateDecisionAndNotifyActivation(out, now)
-                _lastOrbStats.value = "OpenCV ORB | 围栏与室内信标均未命中，已跳过比对"
+                _lastOrbStats.value = "OpenCV ORB | 围栏与关联信标分组均未命中，等待接近场景"
                 return
             }
 
@@ -322,13 +513,19 @@ class AppContainer(context: Context) {
                 width = width,
                 height = height,
                 rowStride = rowStride,
-                packs = candidatePacks.map { MultiPackMatchInput(it.packId, it.keyframes, it.logicalRouteKey) }
+                packs = candidateList.map {
+                    MultiPackMatchInput(
+                        packId = "${it.scene.sceneId}::${it.pack.packId}",
+                        templates = it.pack.keyframes,
+                        logicalRouteKey = "${it.scene.name} · ${it.pack.displayName}"
+                    )
+                }
             )
 
             if (multi.ambiguousConflict) {
                 val bestInliers = multi.bestMatch?.inliers ?: 0
                 _lastOrbStats.value =
-                    "OpenCV ORB | KP:${multi.keypointCount} | 多来向冲突静默 ($bestInliers vs ${multi.secondBestInliers}) | ${"%.1f".format(multi.latencyMs)}ms"
+                    "OpenCV ORB | KP:${multi.keypointCount} | 多场景候选冲突静默 ($bestInliers vs ${multi.secondBestInliers}) | ${"%.1f".format(multi.latencyMs)}ms"
                 _decision.value = DecisionOutput(
                     command = CommandType.NONE,
                     geoState = if (gps.valid) GeoState.IN_FENCE else if (bestScoreHit != null) GeoState.INDOOR_BEACON_FENCE else GeoState.GPS_LOST_UNVERIFIED,
@@ -338,17 +535,25 @@ class AppContainer(context: Context) {
                 return
             }
 
-            val matchedPack = candidatePacks.firstOrNull { it.packId == multi.bestPackId } ?: candidatePacks.first()
+            val matchedItem = candidateList.firstOrNull {
+                "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
+            } ?: candidateList.first()
+            val matchedPack = matchedItem.pack
             val match = multi.bestMatch
-            _lastMatchedPackLabel.value = if (match?.bestLandmarkId != null) matchedPack.displayName else "自动检索 ${candidatePacks.size} 个来向中"
+            _lastMatchedPackLabel.value = if (match?.bestLandmarkId != null) {
+                "${matchedItem.scene.name} · ${matchedPack.displayName}"
+            } else {
+                "检测 ${candidateList.size} 个场景数据集中"
+            }
 
             val hitText = if (match?.bestLandmarkId != null) {
-                "命中 ${matchedPack.approach}[${matchedPack.lighting}]/${match.bestLandmarkId} (内点 ${match.inliers}, 匹配 ${match.goodMatches})"
+                "命中 ${matchedItem.scene.name}/${matchedPack.displayName} (内点 ${match.inliers}, 匹配 ${match.goodMatches})"
             } else {
-                "未命中 (${candidatePacks.size}个候选, 最佳内点 ${match?.inliers ?: 0})"
+                "未命中 (${candidateList.size}个数据集, 最佳内点 ${match?.inliers ?: 0})"
             }
             _lastOrbStats.value = "OpenCV ORB | KP:${multi.keypointCount} | $hitText | ${"%.1f".format(multi.latencyMs)}ms"
 
+            val matchedKey = "${matchedItem.scene.sceneId}::${matchedPack.packId}"
             val out = stateMachine.processVisualMatch(
                 VisualMatchInput(
                     timestampMs = now,
@@ -358,10 +563,10 @@ class AppContainer(context: Context) {
                     lat = gps.lat,
                     lon = gps.lon,
                     bypassGeoFenceForIndoorTest = _indoorVisualTestMode.value,
-                    indoorBeaconMatched = beaconScores[matchedPack.packId]?.matched == true,
-                    routeId = matchedPack.logicalRouteKey,
+                    indoorBeaconMatched = beaconScores[matchedKey]?.matched == true,
+                    routeId = matchedItem.scene.name,
                     routeVersion = matchedPack.routeVersion,
-                    approach = matchedPack.approach,
+                    approach = "${matchedPack.approach}(${matchedPack.lighting})",
                     allowGarageInherit = matchedPack.allowGarageInherit,
                     fence = matchedPack.fence,
                     matchedLandmarkId = match?.bestLandmarkId,
@@ -377,7 +582,7 @@ class AppContainer(context: Context) {
             if (out.command != CommandType.NONE) {
                 dispatcher.dispatch(
                     command = out.command,
-                    routeId = matchedPack.routeId,
+                    routeId = matchedItem.scene.sceneId,
                     routeVersion = matchedPack.routeVersion,
                     approach = matchedPack.approach,
                     lens = lens,
@@ -392,7 +597,7 @@ class AppContainer(context: Context) {
             return
         }
 
-        // 未启用本机 ORB 路线包时回退至轻量帧签名占位分析器
+        // 无已绑定数据集时：给清晰状态提示 + 轻量状态机保活
         val t0 = System.nanoTime()
         val sig = FrameSignatureAnalyzer.computeSignature8x8(yPlane, width, height, rowStride)
         val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
@@ -409,6 +614,12 @@ class AppContainer(context: Context) {
                 latencyMs = elapsedMs
             )
         )
+        _lastMatchedPackLabel.value = if (_orbRoutePacks.value.isEmpty()) "尚未建立数据集" else "场景尚未加入数据集"
+        _lastOrbStats.value = if (_orbRoutePacks.value.isEmpty()) {
+            "请到「数据集」新建并录制标定视频，再到「场景」加入"
+        } else {
+            "已有 ${_orbRoutePacks.value.size} 个数据集，请到「场景」页勾选题联"
+        }
         updateDecisionAndNotifyActivation(out, now)
     }
 
