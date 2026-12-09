@@ -16,6 +16,13 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
+data class SceneRecord(
+    val sceneId: String,
+    val name: String,
+    val indoorFence: IndoorBeaconFence = IndoorBeaconFence(),
+    val createdAtMs: Long = 0L
+)
+
 data class OrbRoutePack(
     val packId: String,
     val routeId: String,
@@ -45,6 +52,82 @@ data class OrbRoutePack(
 
 class RoutePackStore(context: Context) {
     private val routesDir = File(context.filesDir, "routes").apply { mkdirs() }
+    private val scenesFile = File(routesDir, "scenes.json")
+
+    fun loadAllScenes(): List<SceneRecord> {
+        val map = linkedMapOf<String, SceneRecord>()
+        if (scenesFile.exists()) {
+            runCatching {
+                val arr = JSONArray(scenesFile.readText())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.getString("scene_id")
+                    val name = o.optString("name", id)
+                    val fence = parseIndoorFenceObj(o.optJSONObject("indoor_fence"))
+                    map[id] = SceneRecord(
+                        sceneId = id,
+                        name = name,
+                        indoorFence = fence,
+                        createdAtMs = o.optLong("created_at_ms", 0L)
+                    )
+                }
+            }
+        }
+        // 首次启动提供 2 个默认常用场景
+        if (map.isEmpty() && !scenesFile.exists()) {
+            map["home_east"] = SceneRecord("home_east", "小区东门", createdAtMs = System.currentTimeMillis())
+            map["company_b2"] = SceneRecord("company_b2", "公司地库", createdAtMs = System.currentTimeMillis())
+            saveAllScenes(map.values.toList())
+        }
+        // 自动合并已有 ORB 包中出现过的场景
+        loadAllPacks().forEach { pack ->
+            if (pack.routeId !in map) {
+                map[pack.routeId] = SceneRecord(
+                    sceneId = pack.routeId,
+                    name = pack.routeId,
+                    indoorFence = pack.indoorFence,
+                    createdAtMs = pack.createdAtMs
+                )
+            } else if (map[pack.routeId]?.indoorFence?.isEmpty() == true && !pack.indoorFence.isEmpty()) {
+                map[pack.routeId] = map[pack.routeId]!!.copy(indoorFence = pack.indoorFence)
+            }
+        }
+        return map.values.toList()
+    }
+
+    private fun saveAllScenes(scenes: List<SceneRecord>) {
+        val arr = JSONArray()
+        scenes.forEach { s ->
+            arr.put(JSONObject().apply {
+                put("scene_id", s.sceneId)
+                put("name", s.name)
+                put("created_at_ms", s.createdAtMs)
+                put("indoor_fence", encodeIndoorFenceObj(s.indoorFence))
+            })
+        }
+        scenesFile.writeText(arr.toString(2))
+    }
+
+    fun createOrUpdateScene(sceneId: String, name: String): SceneRecord {
+        val cleanId = sanitizeRouteId(sceneId)
+        val cleanName = name.trim().ifBlank { cleanId }
+        val existing = loadAllScenes().toMutableList()
+        val idx = existing.indexOfFirst { it.sceneId == cleanId }
+        val record = if (idx >= 0) {
+            existing[idx].copy(name = cleanName)
+        } else {
+            SceneRecord(cleanId, cleanName, IndoorBeaconFence(), System.currentTimeMillis())
+        }
+        if (idx >= 0) existing[idx] = record else existing.add(0, record)
+        saveAllScenes(existing)
+        return record
+    }
+
+    fun deleteScene(sceneId: String) {
+        val remaining = loadAllScenes().filterNot { it.sceneId == sceneId }
+        saveAllScenes(remaining)
+        loadAllPacks().filter { it.routeId == sceneId }.forEach { deletePack(it.packId) }
+    }
 
     fun buildAndSaveFromVideo(
         context: Context,
@@ -66,12 +149,22 @@ class RoutePackStore(context: Context) {
         val safeLighting = lighting.trim().ifBlank { "白天" }
         val lens = LensType.fromWireName(first.lens)
         val packId = buildPackId(routeId, approach, lens, safeLighting)
-        // 若未传入新信标但该场景其他来向已有信标库，自动继承场景信标库
-        val effectiveIndoorFence = if (!indoorFence.isEmpty()) {
-            indoorFence
-        } else {
-            loadAllPacks().firstOrNull { it.routeId == routeId && !it.indoorFence.isEmpty() }?.indoorFence
+        // 自动确保场景记录存在，并继承该场景已绑定的信标库
+        val existingScene = loadAllScenes().firstOrNull { it.sceneId == routeId }
+        if (existingScene == null) {
+            createOrUpdateScene(routeId, routeId)
+        }
+        val effectiveIndoorFence = when {
+            !indoorFence.isEmpty() -> indoorFence
+            existingScene != null && !existingScene.indoorFence.isEmpty() -> existingScene.indoorFence
+            else -> loadAllPacks().firstOrNull { it.routeId == routeId && !it.indoorFence.isEmpty() }?.indoorFence
                 ?: IndoorBeaconFence()
+        }
+        if (!effectiveIndoorFence.isEmpty()) {
+            val updatedScenes = loadAllScenes().map {
+                if (it.sceneId == routeId) it.copy(indoorFence = effectiveIndoorFence) else it
+            }
+            saveAllScenes(updatedScenes)
         }
 
         val retriever = MediaMetadataRetriever()
@@ -189,11 +282,7 @@ class RoutePackStore(context: Context) {
                 put("center_lon", pack.fence.centerLon)
                 put("radius_meters", pack.fence.radiusMeters)
             })
-            put("indoor_fence", JSONObject().apply {
-                put("wifi_bssids", JSONArray(pack.indoorFence.wifiBssids.toList()))
-                put("ble_addresses", JSONArray(pack.indoorFence.bleAddresses.toList()))
-                put("min_rssi_dbm", pack.indoorFence.minRssiDbm)
-            })
+            put("indoor_fence", encodeIndoorFenceObj(pack.indoorFence))
             put("keyframes", kfArray)
         }
 
@@ -226,6 +315,10 @@ class RoutePackStore(context: Context) {
     }
 
     fun updateSceneIndoorFence(routeId: String, indoorFence: IndoorBeaconFence) {
+        val updatedScenes = loadAllScenes().map {
+            if (it.sceneId == routeId) it.copy(indoorFence = indoorFence) else it
+        }
+        saveAllScenes(updatedScenes)
         loadAllPacks()
             .filter { it.routeId == routeId }
             .forEach { pack -> savePack(pack.copy(indoorFence = indoorFence)) }
@@ -253,26 +346,7 @@ class RoutePackStore(context: Context) {
         val packId = obj.optString("pack_id", "").ifBlank { buildPackId(routeId, approach, lens, lighting) }
 
         val fenceObj = obj.getJSONObject("fence")
-        val indoorObj = obj.optJSONObject("indoor_fence")
-        val indoorFence = if (indoorObj != null) {
-            val wifis = mutableSetOf<String>()
-            val wArr = indoorObj.optJSONArray("wifi_bssids")
-            if (wArr != null) {
-                for (i in 0 until wArr.length()) wifis += wArr.getString(i).uppercase()
-            }
-            val bles = mutableSetOf<String>()
-            val bArr = indoorObj.optJSONArray("ble_addresses")
-            if (bArr != null) {
-                for (i in 0 until bArr.length()) bles += bArr.getString(i).uppercase()
-            }
-            IndoorBeaconFence(
-                wifiBssids = wifis,
-                bleAddresses = bles,
-                minRssiDbm = indoorObj.optInt("min_rssi_dbm", -88)
-            )
-        } else {
-            IndoorBeaconFence()
-        }
+        val indoorFence = parseIndoorFenceObj(obj.optJSONObject("indoor_fence"))
         val kfArray = obj.getJSONArray("keyframes")
         val keyframes = mutableListOf<OrbKeyframeTemplate>()
         for (i in 0 until kfArray.length()) {
@@ -312,6 +386,31 @@ class RoutePackStore(context: Context) {
             indoorFence = indoorFence,
             keyframes = keyframes,
             createdAtMs = obj.optLong("created_at_ms", 0L)
+        )
+    }
+
+    private fun encodeIndoorFenceObj(fence: IndoorBeaconFence): JSONObject = JSONObject().apply {
+        put("wifi_bssids", JSONArray(fence.wifiBssids.toList()))
+        put("ble_addresses", JSONArray(fence.bleAddresses.toList()))
+        put("min_rssi_dbm", fence.minRssiDbm)
+    }
+
+    private fun parseIndoorFenceObj(indoorObj: JSONObject?): IndoorBeaconFence {
+        if (indoorObj == null) return IndoorBeaconFence()
+        val wifis = mutableSetOf<String>()
+        val wArr = indoorObj.optJSONArray("wifi_bssids")
+        if (wArr != null) {
+            for (i in 0 until wArr.length()) wifis += wArr.getString(i).uppercase()
+        }
+        val bles = mutableSetOf<String>()
+        val bArr = indoorObj.optJSONArray("ble_addresses")
+        if (bArr != null) {
+            for (i in 0 until bArr.length()) bles += bArr.getString(i).uppercase()
+        }
+        return IndoorBeaconFence(
+            wifiBssids = wifis,
+            bleAddresses = bles,
+            minRssiDbm = indoorObj.optInt("min_rssi_dbm", -88)
         )
     }
 

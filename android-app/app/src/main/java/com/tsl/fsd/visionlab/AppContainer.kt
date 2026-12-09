@@ -22,6 +22,7 @@ import com.tsl.fsd.visionlab.model.RouteDefinition
 import com.tsl.fsd.visionlab.model.SessionInfo
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.RoutePackStore
+import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.recorder.SessionRecorder
 import com.tsl.fsd.visionlab.sensor.GpsSnapshot
 import com.tsl.fsd.visionlab.sensor.IndoorBeaconMatcher
@@ -65,6 +66,12 @@ class AppContainer(context: Context) {
     private val _orbRoutePacks = MutableStateFlow<List<OrbRoutePack>>(routePackStore.loadAllPacks())
     val orbRoutePacks: StateFlow<List<OrbRoutePack>> = _orbRoutePacks.asStateFlow()
 
+    private val _scenes = MutableStateFlow<List<SceneRecord>>(routePackStore.loadAllScenes())
+    val scenes: StateFlow<List<SceneRecord>> = _scenes.asStateFlow()
+
+    private val _selectedRouteId = MutableStateFlow(_scenes.value.firstOrNull()?.sceneId ?: "home_east")
+    val selectedRouteId: StateFlow<String> = _selectedRouteId.asStateFlow()
+
     private val _lastMatchedPackLabel = MutableStateFlow<String?>("自动多来向匹配中")
     val lastMatchedPackLabel: StateFlow<String?> = _lastMatchedPackLabel.asStateFlow()
 
@@ -96,9 +103,6 @@ class AppContainer(context: Context) {
 
     private val _selectedVideoUri = MutableStateFlow<Uri?>(null)
     val selectedVideoUri: StateFlow<Uri?> = _selectedVideoUri.asStateFlow()
-
-    private val _selectedRouteId = MutableStateFlow("home_east")
-    val selectedRouteId: StateFlow<String> = _selectedRouteId.asStateFlow()
 
     private val _selfCheckResults = MutableStateFlow<List<SelfCheckResult>>(emptyList())
     val selfCheckResults: StateFlow<List<SelfCheckResult>> = _selfCheckResults.asStateFlow()
@@ -144,6 +148,27 @@ class AppContainer(context: Context) {
         _selectedRouteId.value = routeId
     }
 
+    fun createScene(name: String): SceneRecord {
+        val cleanName = name.trim().ifBlank { "新场景" }
+        val ascii = cleanName.replace(Regex("[^a-zA-Z0-9._-]"), "")
+        val sceneId = if (ascii.length >= 2) ascii.lowercase() else "scene_${System.currentTimeMillis() % 100000}"
+        val created = routePackStore.createOrUpdateScene(sceneId, cleanName)
+        _scenes.value = routePackStore.loadAllScenes()
+        _selectedRouteId.value = created.sceneId
+        return created
+    }
+
+    fun deleteScene(sceneId: String) {
+        routePackStore.deleteScene(sceneId)
+        val loaded = routePackStore.loadAllScenes()
+        _scenes.value = loaded
+        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        if (_selectedRouteId.value == sceneId) {
+            _selectedRouteId.value = loaded.firstOrNull()?.sceneId ?: "home_east"
+        }
+        stateMachine.resetSession()
+    }
+
     fun toggleOrbPackEnabled(packId: String, enabled: Boolean) {
         routePackStore.togglePackEnabled(packId, enabled)
         _orbRoutePacks.value = routePackStore.loadAllPacks()
@@ -164,12 +189,14 @@ class AppContainer(context: Context) {
     fun updatePackIndoorFence(packId: String, fence: IndoorBeaconFence) {
         routePackStore.updateIndoorFence(packId, fence)
         _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
     }
 
     fun updateSceneIndoorFence(routeId: String, fence: IndoorBeaconFence) {
         routePackStore.updateSceneIndoorFence(routeId, fence)
         _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
     }
 
@@ -209,6 +236,7 @@ class AppContainer(context: Context) {
             result.onSuccess { pack ->
                 _orbReady.value = orbEngine.isReady
                 _orbRoutePacks.value = routePackStore.loadAllPacks()
+                _scenes.value = routePackStore.loadAllScenes()
                 _lastMatchedPackLabel.value = pack.displayName
                 _lastOrbStats.value = "已发布 ${pack.displayName}: ${pack.keyframes.size} 关键帧 / ${pack.totalKeypoints()} ORB特征点"
             }

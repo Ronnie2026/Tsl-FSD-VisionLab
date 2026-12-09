@@ -1,10 +1,10 @@
 package com.tsl.fsd.visionlab.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -33,6 +36,7 @@ import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
+import com.tsl.fsd.visionlab.ui.theme.DangerRed
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.WarnAmber
@@ -45,160 +49,69 @@ fun GatewayScreen(container: AppContainer) {
     val esp32Hex by container.lastEsp32Hex.collectAsState()
     val wsState by container.wsState.collectAsState()
     val lens by container.selectedLens.collectAsState()
+    val selfCheckResults by container.selfCheckResults.collectAsState()
+
+    var expandActivationDetails by remember { mutableStateOf(false) }
+    var expandExternalDetails by remember { mutableStateOf(false) }
+
+    val allActivationEnabled = cfg.gpsFenceActivationVoiceEnabled &&
+        cfg.garageInheritActivationVoiceEnabled &&
+        cfg.visualActivationVoiceEnabled &&
+        cfg.indoorBeaconActivationVoiceEnabled
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("系统设置 · 语音提醒与外部接口网关", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-
-        // 场景激活语音提醒设置
+        // 1. 语音与提醒设置
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
             border = BorderStroke(1.dp, BorderLine),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("场景激活语音提醒设置", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text("进入对应工况首次激活识别时播报一次提示（防重复防抖 6s）。", color = TextSecondary, fontSize = 11.sp)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("1. 语音提醒设置", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("GPS 电子围栏激活语音提醒", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("地面进入自定义 GPS 围栏时播报「已进入视觉导航区域」", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        container.dispatcher.speakActivationNotice("PREVIEW_GPS", "已进入视觉导航区域，开始识别")
-                    }) {
-                        Text("试听", fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.padding(2.dp))
+                    Text("本地中文语音播报 (TTS)", color = TextPrimary, fontSize = 13.sp)
                     Switch(
-                        checked = cfg.gpsFenceActivationVoiceEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(gpsFenceActivationVoiceEnabled = checked) }
-                        }
+                        checked = cfg.ttsEnabled,
+                        onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(ttsEnabled = it) } }
                     )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("地库失锁继承激活语音提醒", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("进库 GPS 丢失切入视觉续接时播报「已进入地库，切换视觉续接」", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        container.dispatcher.speakActivationNotice("PREVIEW_GARAGE", "已进入地库，切换视觉续接")
-                    }) {
-                        Text("试听", fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.padding(2.dp))
-                    Switch(
-                        checked = cfg.garageInheritActivationVoiceEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(garageInheritActivationVoiceEnabled = checked) }
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("纯视觉 / 视觉锁定语音提醒", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("开启室内纯视觉模式或视觉首次锁定场景来向时语音提醒", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        container.dispatcher.speakActivationNotice("PREVIEW_VISUAL", "已开启纯视觉场景识别")
-                    }) {
-                        Text("试听", fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.padding(2.dp))
-                    Switch(
-                        checked = cfg.visualActivationVoiceEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(visualActivationVoiceEnabled = checked) }
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("室内 Wi-Fi / 蓝牙围栏激活语音提醒", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text("无 GPS 时命中场景信标库加权阈值时播报提示", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        container.dispatcher.speakActivationNotice("PREVIEW_BEACON", "已通过室内信标激活视觉导航")
-                    }) {
-                        Text("试听", fontSize = 11.sp)
-                    }
-                    Spacer(Modifier.padding(2.dp))
-                    Switch(
-                        checked = cfg.indoorBeaconActivationVoiceEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(indoorBeaconActivationVoiceEnabled = checked) }
-                        }
-                    )
-                }
-            }
-        }
-
-        // 阶段总开关：默认处于「语音验证阶段」，验证 OK 后再开启「指令互通外部下发」
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (cfg.externalDispatchEnabled) AccentGreenBg else WarnAmberBg
-            ),
-            border = BorderStroke(1.dp, if (cfg.externalDispatchEnabled) AccentCyan else WarnAmber),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (cfg.externalDispatchEnabled) "阶段二：指令互通已开启" else "阶段一：语音验证中（外部外发已阻断）",
-                            color = if (cfg.externalDispatchEnabled) AccentCyan else WarnAmber,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = if (cfg.externalDispatchEnabled) {
-                                "已放行 HTTP Webhook / WebSocket / BLE-ESP32 外部通信模块下发。"
-                            } else {
-                                "仅做本地中文语音播报 + ESP32 帧编码预览；验证 L/R/S/C/N 播报准确后再开启外部互通。"
-                            },
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        Text("场景激活时语音提醒", color = TextPrimary, fontSize = 13.sp)
+                        Text("进入 GPS 围栏、地库或室内信标时播报一次", color = TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
-                        checked = cfg.externalDispatchEnabled,
+                        checked = allActivationEnabled,
                         onCheckedChange = { enabled ->
-                            container.dispatcher.updateConfig { it.copy(externalDispatchEnabled = enabled) }
+                            container.dispatcher.updateConfig {
+                                it.copy(
+                                    gpsFenceActivationVoiceEnabled = enabled,
+                                    garageInheritActivationVoiceEnabled = enabled,
+                                    visualActivationVoiceEnabled = enabled,
+                                    indoorBeaconActivationVoiceEnabled = enabled
+                                )
+                            }
                         }
                     )
                 }
 
-                Text("语音验证快捷测试（点击播报 L / R / S / C / N）：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("试听转向指令语音（L / R / S / C / N）：", color = TextSecondary, fontSize = 11.sp)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CommandType.values().forEach { cmd ->
                         OutlinedButton(
@@ -209,190 +122,200 @@ fun GatewayScreen(container: AppContainer) {
                         }
                     }
                 }
-            }
-        }
 
-        // Dry-Run 安全开关
-        Card(
-            colors = CardDefaults.cardColors(containerColor = if (cfg.dryRun) WarnAmberBg else CardDark),
-            border = BorderStroke(1.dp, if (cfg.dryRun) WarnAmber else BorderLine),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Dry-Run 安全模拟模式", color = WarnAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(
-                        text = "开启时 JSON 中 dry_run=true 且 ESP32 帧 FLAGS.bit0=1，下游桥接板严禁向 CAN 总线发包。",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Switch(
-                    checked = cfg.dryRun,
-                    onCheckedChange = { checked ->
-                        container.dispatcher.updateConfig { it.copy(dryRun = checked) }
-                    }
+                Text(
+                    text = if (expandActivationDetails) "▾ 收起细分激活开关" else "▸ 细分开关（GPS / 地库 / 室内信标 / 纯视觉）",
+                    color = AccentCyan,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { expandActivationDetails = !expandActivationDetails }
                 )
+
+                if (expandActivationDetails) {
+                    ActivationToggleRow(
+                        title = "GPS 围栏激活提醒",
+                        checked = cfg.gpsFenceActivationVoiceEnabled,
+                        onPreview = { container.dispatcher.speakActivationNotice("PREVIEW_GPS", "已进入视觉导航区域，开始识别") },
+                        onToggle = { v -> container.dispatcher.updateConfig { it.copy(gpsFenceActivationVoiceEnabled = v) } }
+                    )
+                    ActivationToggleRow(
+                        title = "地库续接激活提醒",
+                        checked = cfg.garageInheritActivationVoiceEnabled,
+                        onPreview = { container.dispatcher.speakActivationNotice("PREVIEW_GARAGE", "已进入地库，切换视觉续接") },
+                        onToggle = { v -> container.dispatcher.updateConfig { it.copy(garageInheritActivationVoiceEnabled = v) } }
+                    )
+                    ActivationToggleRow(
+                        title = "室内 Wi-Fi / 蓝牙信标提醒",
+                        checked = cfg.indoorBeaconActivationVoiceEnabled,
+                        onPreview = { container.dispatcher.speakActivationNotice("PREVIEW_BEACON", "已通过室内信标激活视觉导航") },
+                        onToggle = { v -> container.dispatcher.updateConfig { it.copy(indoorBeaconActivationVoiceEnabled = v) } }
+                    )
+                    ActivationToggleRow(
+                        title = "纯视觉 / 视觉锁定提醒",
+                        checked = cfg.visualActivationVoiceEnabled,
+                        onPreview = { container.dispatcher.speakActivationNotice("PREVIEW_VISUAL", "已开启纯视觉场景识别") },
+                        onToggle = { v -> container.dispatcher.updateConfig { it.copy(visualActivationVoiceEnabled = v) } }
+                    )
+                }
             }
         }
 
-        // TTS & HTTP Webhook 配置
+        // 2. 外部指令互通与安全开关
         Card(
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, BorderLine),
+            colors = CardDefaults.cardColors(containerColor = if (cfg.externalDispatchEnabled) AccentGreenBg else WarnAmberBg),
+            border = BorderStroke(1.dp, if (cfg.externalDispatchEnabled) AccentCyan else WarnAmber),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("本地中文语音 TTS 播报", color = TextPrimary, fontSize = 13.sp)
-                    Switch(
-                        checked = cfg.ttsEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(ttsEnabled = checked) }
-                        }
-                    )
-                }
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("2. 外部指令互通（HTTP / WS / ESP32）", color = if (cfg.externalDispatchEnabled) AccentCyan else WarnAmber, fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("HTTP Webhook POST (JSON)", color = TextPrimary, fontSize = 13.sp)
-                    Switch(
-                        checked = cfg.webhookEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(webhookEnabled = checked) }
-                        }
-                    )
-                }
-                OutlinedTextField(
-                    value = cfg.webhookUrl,
-                    onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webhookUrl = url) } },
-                    label = { Text("Webhook URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("WebSocket 长连接 ($wsState)", color = TextPrimary, fontSize = 13.sp)
-                    Switch(
-                        checked = cfg.webSocketEnabled,
-                        onCheckedChange = { checked ->
-                            container.dispatcher.updateConfig { it.copy(webSocketEnabled = checked) }
-                        }
-                    )
-                }
-                OutlinedTextField(
-                    value = cfg.webSocketUrl,
-                    onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webSocketUrl = url) } },
-                    label = { Text("WebSocket URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { container.dispatcher.connectWebSocket() }) {
-                        Text("连接 WS")
-                    }
-                    OutlinedButton(onClick = { container.dispatcher.disconnectWebSocket() }) {
-                        Text("断开")
-                    }
-                }
-            }
-        }
-
-        // ESP32 13 字节二进制帧预览
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, BorderLine),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("ESP32-CAN 13 字节二进制帧预览 (AA 55 ... CRC16)", color = AccentCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(esp32Hex, color = TextPrimary, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                Text("一键测试外部接口发送（按当前 Dry-Run 标志）：", color = TextSecondary, fontSize = 11.sp)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        CommandType.LEFT_TURN to "左转",
-                        CommandType.RIGHT_TURN to "右转",
-                        CommandType.STRAIGHT to "直行",
-                        CommandType.CANCEL to "取消"
-                    ).forEach { (cmd, title) ->
-                        Button(
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                container.dispatcher.dispatch(
-                                    command = cmd,
-                                    routeId = "gateway_manual_test",
-                                    routeVersion = "v1.0-verified",
-                                    approach = "manual_test",
-                                    lens = lens,
-                                    confidence = 0.96,
-                                    matchedFrames = 5,
-                                    leadTimeMs = 2500,
-                                    geoState = GeoState.IN_FENCE,
-                                    landmarkId = "manual_btn",
-                                    latencyMs = 10.0
-                                )
-                            }
-                        ) {
-                            Text(title, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 最近发送审计日志
-        Text("最近指令输出审计日志", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        if (logs.isEmpty()) {
-            Text("暂无发送记录，可点击上方测试按钮或运行仿真。", color = TextSecondary, fontSize = 12.sp)
-        } else {
-            logs.take(12).forEach { log ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    border = BorderStroke(1.dp, BorderLine),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "#${log.seq} · [${log.channel}] ${log.command.wireName} · ${log.status}",
-                                color = AccentCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(log.detail, color = TextSecondary, fontSize = 11.sp)
-                        }
-                        Spacer(Modifier.padding(4.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (log.dryRun) "DRY" else "LIVE",
-                            color = if (log.dryRun) WarnAmber else AccentCyan,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            text = if (cfg.externalDispatchEnabled) "已开启外部互通下发" else "当前仅语音验证（外发已阻断）",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text("确认语音播报准确后，再打开此开关调用外部接口", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.externalDispatchEnabled,
+                        onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(externalDispatchEnabled = it) } }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Dry-Run 安全模拟（禁止 ESP32 发 CAN）", color = TextPrimary, fontSize = 12.sp)
+                    Switch(
+                        checked = cfg.dryRun,
+                        onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(dryRun = it) } }
+                    )
+                }
+
+                Text(
+                    text = if (expandExternalDetails) "▾ 收起接口地址与审计日志" else "▸ 接口地址配置、ESP32 帧预览与日志 (${logs.size})",
+                    color = AccentCyan,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { expandExternalDetails = !expandExternalDetails }
+                )
+
+                if (expandExternalDetails) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("HTTP Webhook POST", color = TextPrimary, fontSize = 12.sp)
+                        Switch(
+                            checked = cfg.webhookEnabled,
+                            onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(webhookEnabled = it) } }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = cfg.webhookUrl,
+                        onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webhookUrl = url) } },
+                        label = { Text("Webhook URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("WebSocket ($wsState)", color = TextPrimary, fontSize = 12.sp)
+                        Switch(
+                            checked = cfg.webSocketEnabled,
+                            onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(webSocketEnabled = it) } }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = cfg.webSocketUrl,
+                        onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webSocketUrl = url) } },
+                        label = { Text("WebSocket URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { container.dispatcher.connectWebSocket() }) { Text("连接 WS", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { container.dispatcher.disconnectWebSocket() }) { Text("断开", fontSize = 12.sp) }
+                        Button(onClick = {
+                            container.dispatcher.dispatch(
+                                command = CommandType.LEFT_TURN,
+                                routeId = "manual_test",
+                                routeVersion = "v1.0",
+                                approach = "manual",
+                                lens = lens,
+                                confidence = 0.95,
+                                matchedFrames = 4,
+                                leadTimeMs = 2500,
+                                geoState = GeoState.IN_FENCE
+                            )
+                        }) { Text("测试外发 L", fontSize = 12.sp) }
+                    }
+
+                    Text("ESP32 13B 帧：$esp32Hex", color = TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    logs.take(5).forEach { log ->
+                        Text(
+                            text = "#${log.seq} [${log.channel}] ${log.command.shortCode} ${log.status} · ${log.detail}",
+                            color = TextSecondary,
+                            fontSize = 11.sp
                         )
                     }
                 }
             }
         }
+
+        // 3. 安全规则自检
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("3. 核心状态机自检", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Button(onClick = { container.runSelfCheck() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("运行 TC-01 ~ TC-06 安全规则自检")
+                }
+                if (selfCheckResults.isNotEmpty()) {
+                    val passCount = selfCheckResults.count { it.passed }
+                    Text("结果：$passCount / ${selfCheckResults.size} 通过", color = if (passCount == selfCheckResults.size) AccentCyan else WarnAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    selfCheckResults.forEach { res ->
+                        Text(
+                            text = "${if (res.passed) "✓" else "✗"} ${res.caseId} ${res.title} · ${res.detail}",
+                            color = if (res.passed) TextSecondary else DangerRed,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivationToggleRow(
+    title: String,
+    checked: Boolean,
+    onPreview: () -> Unit,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(title, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = onPreview) { Text("试听", fontSize = 11.sp) }
+        Switch(checked = checked, onCheckedChange = onToggle)
     }
 }
