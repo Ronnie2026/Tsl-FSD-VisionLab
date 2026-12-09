@@ -74,6 +74,7 @@ import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
 import com.tsl.fsd.visionlab.SimScenario
 import com.tsl.fsd.visionlab.engine.DecisionOutput
+import com.tsl.fsd.visionlab.engine.LowLightLevel
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GatewayConfig
@@ -116,6 +117,8 @@ fun DriveScreen(
     val indoorMode by container.indoorVisualTestMode.collectAsState()
     val indoorScan by container.indoorScanSnapshot.collectAsState()
     val matchedBeacon by container.matchedIndoorBeaconText.collectAsState()
+    val illumination by container.illumination.collectAsState()
+    val yoloDetections by container.yoloDetections.collectAsState()
 
     // 行车检测期间保持屏幕常亮
     DisposableEffect(view, detectionEnabled) {
@@ -258,22 +261,63 @@ fun DriveScreen(
                 }
 
                 // 顶部状态角标
-                Surface(
-                    color = Color(0xCC101922),
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, BorderLine),
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(10.dp)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "${selectedLens.wireName} · ${decision.geoState.labelZh} · ${lastMatchedPackLabel ?: "待匹配"}",
-                        color = TextPrimary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        color = Color(0xCC101922),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, BorderLine)
+                    ) {
+                        Text(
+                            text = "${selectedLens.wireName} · ${decision.geoState.labelZh} · ${lastMatchedPackLabel ?: "待匹配"}",
+                            color = TextPrimary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val illumColor = when (illumination.level) {
+                            LowLightLevel.DARK -> WarnAmber
+                            LowLightLevel.DIM -> Color(0xFFFFD54F)
+                            LowLightLevel.NORMAL -> AccentCyan
+                        }
+                        Surface(
+                            color = Color(0xCC101922),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, BorderLine)
+                        ) {
+                            Text(
+                                text = "${gatewayCfg.visionBackendMode.labelZh} · ${illumination.level.labelZh}(L=${"%.0f".format(illumination.meanLuma)})",
+                                color = illumColor,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        if (yoloDetections.isNotEmpty()) {
+                            Surface(
+                                color = Color(0xCC101922),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, AccentCyan)
+                            ) {
+                                Text(
+                                    text = "YOLO: ${yoloDetections.take(2).joinToString("/") { it.label }}",
+                                    color = AccentCyan,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 大号通栏高对比度转向 HUD 横幅

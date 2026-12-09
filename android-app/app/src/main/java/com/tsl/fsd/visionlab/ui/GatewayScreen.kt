@@ -6,6 +6,8 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.tsl.fsd.visionlab.engine.OnnxModelKind
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -92,6 +94,24 @@ fun GatewayScreen(container: AppContainer) {
     val selfCheckResults by container.selfCheckResults.collectAsState()
     val beaconGroups by container.beaconGroups.collectAsState()
     val indoorScan by container.indoorScanSnapshot.collectAsState()
+    val onnxStatuses by container.onnxModelStatuses.collectAsState()
+
+    var pendingImportModelKind by remember { mutableStateOf<OnnxModelKind?>(null) }
+    val onnxPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val kind = pendingImportModelKind
+        pendingImportModelKind = null
+        if (uri != null && kind != null) {
+            container.importOnnxModel(kind, uri) { res ->
+                res.onSuccess { st ->
+                    Toast.makeText(context, "已加载 ${kind.displayName}: ${st.provider}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, "模型导入失败: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     var expandActivationDetails by remember { mutableStateOf(false) }
     var expandExternalDetails by remember { mutableStateOf(false) }
@@ -662,6 +682,145 @@ fun GatewayScreen(container: AppContainer) {
                             "查看 / 导出运行与崩溃日志"
                         }
                     )
+                }
+            }
+        }
+
+        // 4. M5 暗光深度学习引擎 (ONNX Runtime + NNAPI)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, BorderLine),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("4. M5 暗光深度学习引擎 (ONNX)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    text = "针对地下暗光、雨夜、强逆光自动启用 Gamma+CLAHE 增强与 XFeat/VPR 深度模型融合。",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VisionBackendMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = cfg.visionBackendMode == mode,
+                            onClick = { container.setVisionBackendMode(mode) },
+                            label = { Text(mode.labelZh, fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+                Text(cfg.visionBackendMode.descZh, color = AccentCyan, fontSize = 11.sp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("自适应暗光增强 (Gamma + CLAHE)", color = TextPrimary, fontSize = 13.sp)
+                        Text("低照度自动降噪提亮，提升角点与特征召回", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.adaptiveLowLightEnabled,
+                        onCheckedChange = { container.setAdaptiveLowLightEnabled(it) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("NNAPI 端侧硬件加速", color = TextPrimary, fontSize = 13.sp)
+                        Text("优先走 NPU/DSP，不兼容算子自动安全回退 CPU", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.nnapiEnabled,
+                        onCheckedChange = { container.setNnapiEnabled(it) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("YOLO 地标辅助检测", color = TextPrimary, fontSize = 13.sp)
+                        Text("导入 yolo11n_landmarks.onnx 后辅助增强红绿灯/柱号置信度", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.yoloAssistEnabled,
+                        onCheckedChange = { container.setYoloAssistEnabled(it) }
+                    )
+                }
+
+                OnnxModelKind.entries.forEach { kind ->
+                    val status = onnxStatuses[kind]
+                    val loaded = status?.loaded == true
+                    val isCustom = container.onnxModelManager.hasCustomModel(kind)
+                    Surface(
+                        color = CardElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, BorderLine),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(kind.displayName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(
+                                    text = if (loaded) "已就绪" else "未加载",
+                                    color = if (loaded) AccentCyan else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "${status?.sourceLabel ?: "未知"} · ${status?.provider ?: "-"} · ${status?.inputShape ?: "-"}",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            if (!status?.error.isNullOrBlank()) {
+                                Text("错误: ${status?.error}", color = WarnAmber, fontSize = 11.sp)
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = {
+                                        pendingImportModelKind = kind
+                                        onnxPickerLauncher.launch(arrayOf("*/*"))
+                                    }
+                                ) {
+                                    Text("导入 .onnx", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                }
+                                if (isCustom) {
+                                    TextButton(
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        onClick = {
+                                            container.removeCustomOnnxModel(kind)
+                                            Toast.makeText(context, "已恢复 ${kind.defaultFileName} 默认配置", Toast.LENGTH_SHORT).show()
+                                        }
+                                    ) {
+                                        Text("恢复内置", fontSize = 11.sp, color = WarnAmber, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

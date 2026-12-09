@@ -355,4 +355,4 @@ Tsl-FSD-VisionLab/
 - [x] **M2 · OpenCV CLAHE+ORB 端侧识别引擎与时序/多光线闭环**：接入 OpenCV 4.9.0（`arm64-v8a`）`CLAHE(2.5)` 昼夜局部均衡 + ORB+RANSAC；支持同场景多来向 × 多光线（`白天/夜间/地库暗光/雨夜`）独立建库与无冲突接力、5s/4帧滑动时间窗口遮挡容错；实现 **GPS 围栏 + 场景级 Wi-Fi/BLE 加权信标围栏 + 地库失锁继承 + 纯视觉模式** 四层激活
 - [x] **M3 · 语音/HUD 提示与外部指令网关**：实现本地 TTS（`L/R/S/C/N` 语音验证 + 4 项激活语音提醒开关）、大箭头 HUD、两阶段外发总开关、HTTP Webhook / WebSocket、ESP32 13 字节帧编码与 App 内常驻帮助说明
 - [ ] **M4 · 实车独立盲测验收**：按 [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) 在固定机位采集白天、夜晚、反向、陌生地库相似柱号、进库失锁等独立盲测视频，统计误报率、漏报率、提醒提前量与端侧单帧延迟
-- [ ] **M5 · 深度学习升级与硬件延伸**：接入 CVAT + OpenVPRLab / XFeat-ONNX / YOLO11n 应对暗光难题；联调 ESP32-CAN 桥接台架测试与 ESP32-P4 / RV1106 移植评估
+- [x] **M5 · 深度学习升级（端侧 ONNX + 暗光训练导出工具链已落地）**：Android 端接入 `ONNX Runtime Mobile (NNAPI/CPU)`，内置预置 [`xfeat_m5.onnx`](android-app/app/src/main/assets/models/xfeat_m5.onnx) 与 [`vpr_mobilenetv3_gem.onnx`](android-app/app/src/main/assets/models/vpr_mobilenetv3_gem.onnx)，实现自适应暗光 Gamma+CLAHE 增强、`ORB + XFeat/VPR/YOLO11n` 三模式融合及 `.onnx` 热导入；PC 端落地 [`tools/dl_studio/`](tools/dl_studio/README.md)（导出/暗光对比微调/CVAT 导出）与 [`tools/replay_eval/`](tools/replay_eval/README.md)（盲测回归评测）；ESP32-CAN 台架与 ESP32-P4/RV1106 硬件移植继续按 Gate 3/4 推进

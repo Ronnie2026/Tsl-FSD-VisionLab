@@ -1,5 +1,6 @@
 package com.tsl.fsd.visionlab.model
 
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -251,7 +252,11 @@ data class GatewayConfig(
     val webhookUrl: String = "http://192.168.1.100:8080/api/vision-command",
     val webSocketEnabled: Boolean = false,
     val webSocketUrl: String = "ws://192.168.1.100:8080/ws/vision",
-    val esp32PreviewEnabled: Boolean = true
+    val esp32PreviewEnabled: Boolean = true,
+    val visionBackendMode: VisionBackendMode = VisionBackendMode.HYBRID_AUTO,
+    val adaptiveLowLightEnabled: Boolean = true,
+    val nnapiEnabled: Boolean = true,
+    val yoloAssistEnabled: Boolean = true
 )
 
 data class DispatchLogEntry(

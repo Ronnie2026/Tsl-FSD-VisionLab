@@ -5,11 +5,19 @@ import android.net.Uri
 import com.tsl.fsd.visionlab.engine.DecisionOutput
 import com.tsl.fsd.visionlab.engine.FrameInput
 import com.tsl.fsd.visionlab.engine.FrameSignatureAnalyzer
+import com.tsl.fsd.visionlab.engine.HybridVisualEngine
+import com.tsl.fsd.visionlab.engine.IlluminationMetrics
 import com.tsl.fsd.visionlab.engine.MultiPackMatchInput
+import com.tsl.fsd.visionlab.engine.OnnxModelKind
+import com.tsl.fsd.visionlab.engine.OnnxModelManager
+import com.tsl.fsd.visionlab.engine.OnnxModelStatus
+import com.tsl.fsd.visionlab.engine.OnnxVisualEngine
 import com.tsl.fsd.visionlab.engine.OrbFeatureEngine
 import com.tsl.fsd.visionlab.engine.SelfCheckResult
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.engine.VisionStateMachine
 import com.tsl.fsd.visionlab.engine.VisualMatchInput
+import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.gateway.CommandDispatcher
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
@@ -60,10 +68,23 @@ class AppContainer(context: Context) {
     val stateMachine = VisionStateMachine()
     val orbEngine = OrbFeatureEngine()
     val dispatcher = CommandDispatcher(appContext)
+    val onnxModelManager = OnnxModelManager(appContext).apply {
+        init(useNnapi = dispatcher.config.value.nnapiEnabled)
+    }
+    val onnxVisualEngine = OnnxVisualEngine(onnxModelManager)
+    val hybridEngine = HybridVisualEngine(orbEngine, onnxVisualEngine)
     val recorder = SessionRecorder(appContext)
     val routePackStore = RoutePackStore(appContext)
     val locationTracker = LocationTracker(appContext)
     val indoorBeaconScanner = IndoorBeaconScanner(appContext)
+
+    val onnxModelStatuses: StateFlow<Map<OnnxModelKind, OnnxModelStatus>> = onnxModelManager.statuses
+
+    private val _illumination = MutableStateFlow(IlluminationMetrics())
+    val illumination: StateFlow<IlluminationMetrics> = _illumination.asStateFlow()
+
+    private val _yoloDetections = MutableStateFlow<List<YoloDetection>>(emptyList())
+    val yoloDetections: StateFlow<List<YoloDetection>> = _yoloDetections.asStateFlow()
 
     private val _orbReady = MutableStateFlow(orbEngine.init())
     val orbReady: StateFlow<Boolean> = _orbReady.asStateFlow()
@@ -314,7 +335,8 @@ class AppContainer(context: Context) {
                 allowGarageInherit = allowGarageInherit,
                 approach = approach,
                 lighting = lighting,
-                lens = _selectedLens.value
+                lens = _selectedLens.value,
+                onnxEngine = onnxVisualEngine
             )
             result.onSuccess { pack ->
                 if (attachSceneIds.isNotEmpty()) {
@@ -357,6 +379,62 @@ class AppContainer(context: Context) {
             AppLogManager.i("AppContainer", "更新数据集信息: ${updated.displayName} ($packId)")
         }
         return updated
+    }
+
+    fun enrichDatasetWithDlFeatures(
+        packId: String,
+        onComplete: (Result<OrbRoutePack>) -> Unit
+    ) {
+        ioScope.launch {
+            val result = routePackStore.enrichPackWithDlFeatures(appContext, packId, onnxVisualEngine)
+            result.onSuccess { updated ->
+                _orbRoutePacks.value = routePackStore.loadAllPacks()
+                stateMachine.resetSession()
+                AppLogManager.i("AppContainer", "补提 M5 深度特征成功: ${updated.displayName} (${updated.dlSummary()})")
+            }.onFailure { err ->
+                AppLogManager.e("AppContainer", "补提 M5 深度特征失败: $packId", err)
+            }
+            withContext(Dispatchers.Main) {
+                onComplete(result)
+            }
+        }
+    }
+
+    fun setVisionBackendMode(mode: VisionBackendMode) {
+        dispatcher.updateConfig { it.copy(visionBackendMode = mode) }
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "切换视觉识别引擎模式: ${mode.labelZh}")
+    }
+
+    fun setAdaptiveLowLightEnabled(enabled: Boolean) {
+        dispatcher.updateConfig { it.copy(adaptiveLowLightEnabled = enabled) }
+    }
+
+    fun setNnapiEnabled(enabled: Boolean) {
+        dispatcher.updateConfig { it.copy(nnapiEnabled = enabled) }
+        ioScope.launch {
+            onnxModelManager.setNnapiEnabled(enabled)
+        }
+    }
+
+    fun setYoloAssistEnabled(enabled: Boolean) {
+        dispatcher.updateConfig { it.copy(yoloAssistEnabled = enabled) }
+        if (!enabled) _yoloDetections.value = emptyList()
+    }
+
+    fun importOnnxModel(kind: OnnxModelKind, uri: Uri, onComplete: (Result<OnnxModelStatus>) -> Unit) {
+        ioScope.launch {
+            val res = onnxModelManager.importCustomModel(kind, uri)
+            withContext(Dispatchers.Main) {
+                onComplete(res)
+            }
+        }
+    }
+
+    fun removeCustomOnnxModel(kind: OnnxModelKind) {
+        ioScope.launch {
+            onnxModelManager.removeCustomModel(kind)
+        }
     }
 
     fun deleteDataset(packId: String) {
@@ -549,7 +627,8 @@ class AppContainer(context: Context) {
                 return
             }
 
-            val multi = orbEngine.matchAcrossPacks(
+            val cfg = gatewayConfig.value
+            val hybrid = hybridEngine.matchAcrossPacks(
                 yPlane = yPlane,
                 width = width,
                 height = height,
@@ -560,49 +639,62 @@ class AppContainer(context: Context) {
                         templates = it.pack.keyframes,
                         logicalRouteKey = it.logicalKey
                     )
-                }
+                },
+                mode = cfg.visionBackendMode,
+                adaptiveLowLight = cfg.adaptiveLowLightEnabled,
+                yoloAssistEnabled = cfg.yoloAssistEnabled
             )
+            _illumination.value = hybrid.illumination
+            _yoloDetections.value = hybrid.yoloDetections
 
-            if (multi.ambiguousConflict) {
-                val bestInliers = multi.bestMatch?.inliers ?: 0
+            if (hybrid.ambiguousConflict) {
+                val bestConfPct = ((hybrid.bestDetail?.fusedConfidence ?: 0.0) * 100).toInt()
+                val secondConfPct = (hybrid.secondBestScore * 100).toInt()
                 _lastOrbStats.value =
-                    "OpenCV ORB | KP:${multi.keypointCount} | 多场景候选冲突静默 ($bestInliers vs ${multi.secondBestInliers}) | ${"%.1f".format(multi.latencyMs)}ms"
+                    "${hybrid.backendUsed.labelZh} | ${hybrid.illumination.level.labelZh} | 多场景候选冲突静默 ($bestConfPct% vs $secondConfPct%) | ${"%.1f".format(hybrid.latencyMs)}ms"
                 _decision.value = DecisionOutput(
                     command = CommandType.NONE,
                     geoState = if (gpsEffectiveValid) GeoState.IN_FENCE else if (bestScoreHit != null) GeoState.INDOOR_BEACON_FENCE else GeoState.GPS_LOST_UNVERIFIED,
                     suppressReason = "ambiguous_conflict",
-                    latencyMs = multi.latencyMs
+                    latencyMs = hybrid.latencyMs
                 )
                 return
             }
 
-            val match = multi.bestMatch
+            val detail = hybrid.bestDetail
             val activeKey = stateMachine.currentActiveRouteId()
-            val matchedItem = if (match?.bestLandmarkId != null) {
+            val matchedItem = if (detail?.bestLandmarkId != null) {
                 candidateList.firstOrNull {
-                    "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
+                    "${it.scene.sceneId}::${it.pack.packId}" == hybrid.bestPackId
                 } ?: candidateList.first()
             } else {
                 // 单帧未命中时，优先沿用状态机当前活跃路线，避免切走 routeId 打断地库续接与时序窗口
                 candidateList.firstOrNull { it.logicalKey == activeKey }
                     ?: candidateList.firstOrNull {
-                        "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
+                        "${it.scene.sceneId}::${it.pack.packId}" == hybrid.bestPackId
                     }
                     ?: candidateList.first()
             }
             val matchedPack = matchedItem.pack
-            _lastMatchedPackLabel.value = if (match?.bestLandmarkId != null) {
-                "${matchedItem.scene.name} · ${matchedPack.displayName}"
+            _lastMatchedPackLabel.value = if (detail?.bestLandmarkId != null) {
+                "${matchedItem.scene.name} · ${matchedPack.displayName} [${detail.matchedBy}]"
             } else {
                 "检测 ${candidateList.size} 个场景数据集中"
             }
 
-            val hitText = if (match?.bestLandmarkId != null) {
-                "命中 ${matchedItem.scene.name}/${matchedPack.displayName} (内点 ${match.inliers}, 匹配 ${match.goodMatches})"
-            } else {
-                "未命中 (${candidateList.size}个数据集, 最佳内点 ${match?.inliers ?: 0})"
+            val dlTelemetry = buildString {
+                if ((detail?.xfeatInliers ?: 0) > 0) append(" XF:${detail?.xfeatInliers}")
+                if ((detail?.vprCosine ?: 0.0) > 0.01) append(" VPR:${"%.2f".format(detail?.vprCosine ?: 0.0)}")
+                if (hybrid.yoloDetections.isNotEmpty()) {
+                    append(" YOLO:${hybrid.yoloDetections.take(2).joinToString(",") { it.label }}")
+                }
             }
-            _lastOrbStats.value = "OpenCV ORB | KP:${multi.keypointCount} | $hitText | ${"%.1f".format(multi.latencyMs)}ms"
+            val hitText = if (detail?.bestLandmarkId != null) {
+                "命中 ${matchedItem.scene.name}/${matchedPack.displayName} [${detail.matchedBy}] (ORB:${detail.orbInliers}$dlTelemetry)"
+            } else {
+                "未命中 (${candidateList.size}集, ORB:${detail?.orbInliers ?: 0}$dlTelemetry)"
+            }
+            _lastOrbStats.value = "${hybrid.backendUsed.labelZh} | ${hybrid.illumination.level.labelZh}(L=${"%.0f".format(hybrid.illumination.meanLuma)}) | KP:${hybrid.orbKeypoints} | $hitText | ${"%.1f".format(hybrid.latencyMs)}ms"
 
             val matchedKey = "${matchedItem.scene.sceneId}::${matchedPack.packId}"
             val out = stateMachine.processVisualMatch(
@@ -620,13 +712,13 @@ class AppContainer(context: Context) {
                     approach = "${matchedPack.approach}(${matchedPack.lighting})",
                     allowGarageInherit = matchedPack.allowGarageInherit,
                     fence = matchedItem.effectiveGeoFence,
-                    matchedLandmarkId = match?.bestLandmarkId,
-                    matchedSequenceIndex = match?.bestSequenceIndex ?: -1,
-                    confidence = match?.confidence ?: 0.0,
-                    isTriggerPoint = match?.isTriggerPoint ?: false,
-                    triggerCommand = match?.triggerCommand ?: CommandType.NONE,
-                    leadTimeMs = match?.leadTimeMs ?: 0,
-                    latencyMs = multi.latencyMs
+                    matchedLandmarkId = detail?.bestLandmarkId,
+                    matchedSequenceIndex = detail?.bestSequenceIndex ?: -1,
+                    confidence = detail?.fusedConfidence ?: 0.0,
+                    isTriggerPoint = detail?.isTriggerPoint ?: false,
+                    triggerCommand = detail?.triggerCommand ?: CommandType.NONE,
+                    leadTimeMs = detail?.leadTimeMs ?: 0,
+                    latencyMs = hybrid.latencyMs
                 )
             )
             updateDecisionAndNotifyActivation(out, now)
@@ -870,5 +962,6 @@ class AppContainer(context: Context) {
         locationTracker.stop()
         indoorBeaconScanner.stop()
         dispatcher.release()
+        onnxModelManager.release()
     }
 }

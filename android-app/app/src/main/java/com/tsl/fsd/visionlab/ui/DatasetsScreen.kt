@@ -247,10 +247,45 @@ fun DatasetsScreen(container: AppContainer) {
                         }
 
                         Text(
-                            text = "特征：${ds.keyframes.size} 关键帧 / ${ds.totalKeypoints()} ORB特征点 · 触发：${ds.triggerSummary()}",
+                            text = "特征：${ds.keyframes.size} 关键帧 / ${ds.totalKeypoints()} ORB特征点 · ${ds.dlSummary()} · 触发：${ds.triggerSummary()}",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
+                        if (!ds.hasDlFeatures() && ds.videoPath.isNotBlank()) {
+                            var enriching by remember(ds.packId) { mutableStateOf(false) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    enabled = !enriching,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = {
+                                        enriching = true
+                                        container.enrichDatasetWithDlFeatures(ds.packId) { res ->
+                                            enriching = false
+                                            res.onSuccess { updated ->
+                                                Toast.makeText(
+                                                    context,
+                                                    "已升级 M5 深度特征: ${updated.dlSummary()}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, "补提失败: ${err.message}", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (enriching) "提取中..." else "补提 M5 深度特征 (VPR/XFeat)",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = if (linkedSceneNames.isEmpty()) {
                                 "尚未加入任何场景（可前往「场景」页加入）"

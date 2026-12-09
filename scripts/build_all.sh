@@ -41,6 +41,8 @@ echo "[3/3] 组装 PC 标注工作台与数据集工具便携包..."
 mkdir -p "$PKG_DIR/tools" "$PKG_DIR/datasets" "$PKG_DIR/bin"
 cp -R "$ROOT_DIR/tools/pc_studio" "$PKG_DIR/tools/"
 cp -R "$ROOT_DIR/tools/dataset_hub" "$PKG_DIR/tools/"
+cp -R "$ROOT_DIR/tools/dl_studio" "$PKG_DIR/tools/"
+cp -R "$ROOT_DIR/tools/replay_eval" "$PKG_DIR/tools/"
 cp -R "$ROOT_DIR/datasets/catalog" "$PKG_DIR/datasets/"
 cp -R "$ROOT_DIR/datasets/samples" "$PKG_DIR/datasets/"
 rm -rf "$PKG_DIR"/tools/*/__pycache__ "$PKG_DIR"/tools/pc_studio/published

@@ -67,7 +67,14 @@ object HelpGuideContent {
             title = "4. 检测 · 启动即识别",
             bullets = listOf(
                 "App 启动默认停留在「检测」页并自动开启实时视频识别，匹配命中已启用的场景后立即语音播报并按开关决定是否外发指令。",
-                "室内桌面调试时可点击「纯视觉」跳过地理与信标围栏限制直接测试 ORB 画面匹配。"
+                "室内桌面调试时可点击「纯视觉」跳过地理与信标围栏限制直接测试 ORB/深度学习画面匹配。"
+            )
+        ),
+        HelpSection(
+            title = "5. M5 暗光深度学习引擎（ONNX Runtime）",
+            bullets = listOf(
+                "在「设置 -> 4. M5 暗光深度学习引擎」可切换「仅 ORB / ORB+暗光 DL 融合 / 深度模型主引擎」，默认开启自适应 Gamma+CLAHE 暗光增强与 NNAPI 加速。",
+                "支持热导入自定义微调的 vpr_mobilenetv3_gem.onnx、xfeat_m5.onnx 与 yolo11n_landmarks.onnx；旧数据集可在「数据集」页点击「补提 M5 深度特征」一键升级。"
             )
         )
     )

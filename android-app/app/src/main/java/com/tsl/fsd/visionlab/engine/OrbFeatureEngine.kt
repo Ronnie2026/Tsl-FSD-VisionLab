@@ -31,7 +31,8 @@ data class OrbKeyframeTemplate(
     val descriptorBytes: ByteArray,
     val isTriggerPoint: Boolean,
     val triggerCommand: CommandType,
-    val leadTimeMs: Int
+    val leadTimeMs: Int,
+    val dlFeatures: DlKeyframeFeatures? = null
 )
 
 data class OrbMatchResult(
@@ -104,7 +105,7 @@ class OrbFeatureEngine {
             } else {
                 gray
             }
-            applyClahe(targetMat, enhanced)
+            applyClahe(targetMat, enhanced, adaptiveLowLight = true)
 
             val orb = ORB.create(MAX_FEATURES)
             orb.detectAndCompute(enhanced, Mat(), keypoints, descriptors)
@@ -177,26 +178,15 @@ class OrbFeatureEngine {
         )
     }
 
-    /**
-     * 只对当前帧提取一次 ORB(500)，然后并行比对多个来向路线包，兼顾性能与多来向防冲突。
-     */
-    fun matchAcrossPacks(
+    fun downsampleYPlane(
         yPlane: ByteBuffer,
         width: Int,
         height: Int,
-        rowStride: Int,
-        packs: List<MultiPackMatchInput>
-    ): MultiPackMatchResult {
-        val t0 = System.nanoTime()
-        if ((!isReady && !init()) || width <= 0 || height <= 0 || rowStride < width || packs.isEmpty()) {
-            val ms = (System.nanoTime() - t0) / 1_000_000.0
-            return MultiPackMatchResult(0, null, null, null, 0, false, ms)
-        }
-
+        rowStride: Int
+    ): Triple<ByteArray, Int, Int> {
         val scale = if (width > TARGET_WIDTH) TARGET_WIDTH.toDouble() / width else 1.0
         val outW = max(1, (width * scale).roundToInt())
         val outH = max(1, (height * scale).roundToInt())
-
         val grayBytes = ByteArray(outW * outH)
         val dup = yPlane.duplicate()
         val limit = dup.limit()
@@ -210,24 +200,27 @@ class OrbFeatureEngine {
                 grayBytes[dstRowBase + ox] = if (idx in 0 until limit) dup.get(idx) else 0
             }
         }
+        return Triple(grayBytes, outW, outH)
+    }
 
-        val queryGray = Mat(outH, outW, CvType.CV_8UC1)
-        val queryEnhanced = Mat()
+    fun matchEnhancedMatPerPack(
+        enhancedMat: Mat,
+        packs: List<MultiPackMatchInput>,
+        t0: Long = System.nanoTime()
+    ): Pair<Int, List<Pair<MultiPackMatchInput, OrbMatchResult>>> {
+        if ((!isReady && !init()) || enhancedMat.empty() || packs.isEmpty()) {
+            return 0 to emptyList()
+        }
         val emptyMask = Mat()
         val queryKp = MatOfKeyPoint()
         val queryDesc = Mat()
         return try {
-            queryGray.put(0, 0, grayBytes)
-            applyClahe(queryGray, queryEnhanced)
             val orb = ORB.create(MAX_FEATURES)
-            orb.detectAndCompute(queryEnhanced, emptyMask, queryKp, queryDesc)
-
+            orb.detectAndCompute(enhancedMat, emptyMask, queryKp, queryDesc)
             val qKpArr = queryKp.toArray()
             if (qKpArr.isEmpty() || queryDesc.empty()) {
-                val ms = (System.nanoTime() - t0) / 1_000_000.0
-                return MultiPackMatchResult(qKpArr.size, null, null, null, 0, false, ms)
+                return qKpArr.size to emptyList()
             }
-
             val matcher = DescriptorMatcher.create(DescriptorMatcher.BRUTEFORCE_HAMMING)
             val perPackResults = ArrayList<Pair<MultiPackMatchInput, OrbMatchResult>>(packs.size)
             for (pack in packs) {
@@ -239,6 +232,45 @@ class OrbFeatureEngine {
                     t0 = t0
                 )
                 perPackResults.add(pack to res)
+            }
+            qKpArr.size to perPackResults
+        } catch (t: Throwable) {
+            AppLogManager.e(TAG, "matchEnhancedMatPerPack failed", t)
+            0 to emptyList()
+        } finally {
+            emptyMask.release()
+            queryKp.release()
+            queryDesc.release()
+        }
+    }
+
+    /**
+     * 只对当前帧提取一次 ORB(500)，然后并行比对多个来向路线包，兼顾性能与多来向防冲突。
+     */
+    fun matchAcrossPacks(
+        yPlane: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+        packs: List<MultiPackMatchInput>,
+        adaptiveLowLight: Boolean = true
+    ): MultiPackMatchResult {
+        val t0 = System.nanoTime()
+        if ((!isReady && !init()) || width <= 0 || height <= 0 || rowStride < width || packs.isEmpty()) {
+            val ms = (System.nanoTime() - t0) / 1_000_000.0
+            return MultiPackMatchResult(0, null, null, null, 0, false, ms)
+        }
+
+        val (grayBytes, outW, outH) = downsampleYPlane(yPlane, width, height, rowStride)
+        val queryGray = Mat(outH, outW, CvType.CV_8UC1)
+        val queryEnhanced = Mat()
+        return try {
+            queryGray.put(0, 0, grayBytes)
+            applyClahe(queryGray, queryEnhanced, adaptiveLowLight)
+            val (kpCount, perPackResults) = matchEnhancedMatPerPack(queryEnhanced, packs, t0)
+            if (perPackResults.isEmpty()) {
+                val ms = (System.nanoTime() - t0) / 1_000_000.0
+                return MultiPackMatchResult(kpCount, null, null, null, 0, false, ms)
             }
 
             // 按每个逻辑来向 (routeId::approach) 取最高内点数，避免同一来向的白天/夜间包互相触发冲突
@@ -270,7 +302,7 @@ class OrbFeatureEngine {
                 (bestInliers - secondInliers) < CONFLICT_INLIER_MARGIN
 
             MultiPackMatchResult(
-                keypointCount = qKpArr.size,
+                keypointCount = kpCount,
                 bestPackId = bestPackId,
                 bestMatch = bestPackResult?.copy(latencyMs = totalMs),
                 secondBestPackId = secondPackId,
@@ -285,15 +317,11 @@ class OrbFeatureEngine {
         } finally {
             queryGray.release()
             queryEnhanced.release()
-            emptyMask.release()
-            queryKp.release()
-            queryDesc.release()
         }
     }
 
-    private fun applyClahe(srcGray: Mat, dstGray: Mat) {
-        val clahe = Imgproc.createCLAHE(2.5, Size(8.0, 8.0))
-        clahe.apply(srcGray, dstGray)
+    private fun applyClahe(srcGray: Mat, dstGray: Mat, adaptiveLowLight: Boolean = true): IlluminationMetrics {
+        return LowLightPreprocessor.enhanceGrayMat(srcGray, dstGray, adaptiveEnabled = adaptiveLowLight)
     }
 
     private fun matchTemplatesInternal(

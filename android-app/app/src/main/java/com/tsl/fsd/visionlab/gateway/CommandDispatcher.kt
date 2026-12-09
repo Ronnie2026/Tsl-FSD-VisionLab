@@ -3,6 +3,7 @@ package com.tsl.fsd.visionlab.gateway
 import android.content.Context
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.DispatchLogEntry
@@ -85,7 +86,13 @@ class CommandDispatcher(context: Context) {
             webhookUrl = prefs.getString("webhook_url", defaults.webhookUrl) ?: defaults.webhookUrl,
             webSocketEnabled = prefs.getBoolean("ws_enabled", defaults.webSocketEnabled),
             webSocketUrl = prefs.getString("ws_url", defaults.webSocketUrl) ?: defaults.webSocketUrl,
-            esp32PreviewEnabled = prefs.getBoolean("esp32_preview", defaults.esp32PreviewEnabled)
+            esp32PreviewEnabled = prefs.getBoolean("esp32_preview", defaults.esp32PreviewEnabled),
+            visionBackendMode = VisionBackendMode.fromWireName(
+                prefs.getString("vision_backend_mode", defaults.visionBackendMode.wireName)
+            ),
+            adaptiveLowLightEnabled = prefs.getBoolean("adaptive_low_light", defaults.adaptiveLowLightEnabled),
+            nnapiEnabled = prefs.getBoolean("nnapi_enabled", defaults.nnapiEnabled),
+            yoloAssistEnabled = prefs.getBoolean("yolo_assist_enabled", defaults.yoloAssistEnabled)
         )
     }
 
@@ -103,6 +110,10 @@ class CommandDispatcher(context: Context) {
             .putBoolean("ws_enabled", cfg.webSocketEnabled)
             .putString("ws_url", cfg.webSocketUrl)
             .putBoolean("esp32_preview", cfg.esp32PreviewEnabled)
+            .putString("vision_backend_mode", cfg.visionBackendMode.wireName)
+            .putBoolean("adaptive_low_light", cfg.adaptiveLowLightEnabled)
+            .putBoolean("nnapi_enabled", cfg.nnapiEnabled)
+            .putBoolean("yolo_assist_enabled", cfg.yoloAssistEnabled)
             .apply()
     }
 

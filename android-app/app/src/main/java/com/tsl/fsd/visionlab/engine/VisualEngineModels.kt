@@ -1,0 +1,95 @@
+package com.tsl.fsd.visionlab.engine
+
+import com.tsl.fsd.visionlab.model.CommandType
+
+enum class VisionBackendMode(
+    val wireName: String,
+    val labelZh: String,
+    val descZh: String
+) {
+    ORB_ONLY("ORB_ONLY", "仅 OpenCV ORB", "Phase 1 传统基线，最低 CPU 占用"),
+    HYBRID_AUTO("HYBRID_AUTO", "ORB + 暗光 DL 融合", "推荐：正常光 ORB 主导，暗光自动融合 VPR/XFeat"),
+    DL_PRIMARY("DL_PRIMARY", "深度模型主引擎", "优先 XFeat/VPR ONNX，适合极暗地库验证");
+
+    companion object {
+        fun fromWireName(value: String?): VisionBackendMode =
+            entries.firstOrNull { it.wireName == value } ?: HYBRID_AUTO
+    }
+}
+
+enum class LowLightLevel(val labelZh: String) {
+    NORMAL("正常光照"),
+    DIM("弱光/黄昏"),
+    DARK("暗光/地库")
+}
+
+data class IlluminationMetrics(
+    val meanLuma: Double = 128.0,
+    val darkRatio: Double = 0.0,
+    val level: LowLightLevel = LowLightLevel.NORMAL,
+    val gammaApplied: Double = 1.0,
+    val claheClip: Double = 2.5
+)
+
+enum class OnnxModelKind(val defaultFileName: String, val displayName: String) {
+    VPR_GLOBAL("vpr_mobilenetv3_gem.onnx", "暗光全局 VPR (256D)"),
+    XFEAT_LOCAL("xfeat_m5.onnx", "XFeat 局部特征 (64D)"),
+    YOLO_LANDMARK("yolo11n_landmarks.onnx", "YOLO11n 地标检测")
+}
+
+data class OnnxModelStatus(
+    val kind: OnnxModelKind,
+    val loaded: Boolean,
+    val sourceLabel: String,
+    val provider: String,
+    val inputShape: String = "-",
+    val error: String? = null
+)
+
+data class YoloDetection(
+    val classId: Int,
+    val label: String,
+    val confidence: Float,
+    val cx: Float,
+    val cy: Float,
+    val width: Float,
+    val height: Float
+)
+
+data class DlKeyframeFeatures(
+    val vprEmbedding: FloatArray? = null,
+    val xfeatKeypointsXY: FloatArray? = null,
+    val xfeatDescRows: Int = 0,
+    val xfeatDescCols: Int = 64,
+    val xfeatDescriptors: FloatArray? = null,
+    val yoloTags: List<String> = emptyList()
+)
+
+data class HybridMatchDetail(
+    val packId: String,
+    val orbInliers: Int,
+    val orbGoodMatches: Int,
+    val xfeatInliers: Int,
+    val vprCosine: Double,
+    val yoloBoost: Double,
+    val fusedConfidence: Double,
+    val bestLandmarkId: String?,
+    val bestSequenceIndex: Int,
+    val isTriggerPoint: Boolean,
+    val triggerCommand: CommandType,
+    val leadTimeMs: Int,
+    val matchedBy: String
+)
+
+data class HybridEngineResult(
+    val backendUsed: VisionBackendMode,
+    val illumination: IlluminationMetrics,
+    val orbKeypoints: Int,
+    val bestPackId: String?,
+    val bestDetail: HybridMatchDetail?,
+    val secondBestPackId: String?,
+    val secondBestScore: Double,
+    val ambiguousConflict: Boolean,
+    val yoloDetections: List<YoloDetection>,
+    val latencyMs: Double
+)

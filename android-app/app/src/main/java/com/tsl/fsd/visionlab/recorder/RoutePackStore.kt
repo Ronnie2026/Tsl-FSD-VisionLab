@@ -4,8 +4,12 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import java.util.Base64
+import com.tsl.fsd.visionlab.engine.DlKeyframeFeatures
+import com.tsl.fsd.visionlab.engine.OnnxVisualEngine
 import com.tsl.fsd.visionlab.engine.OrbFeatureEngine
 import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoFence
 import com.tsl.fsd.visionlab.model.IndoorBeaconFence
@@ -64,6 +68,21 @@ data class OrbRoutePack(
     val logicalRouteKey: String get() = "$routeId::$approach"
 
     fun totalKeypoints(): Int = keyframes.sumOf { it.descriptorRows }
+
+    fun hasDlFeatures(): Boolean = keyframes.any {
+        it.dlFeatures?.vprEmbedding != null || it.dlFeatures?.xfeatDescriptors != null
+    }
+
+    fun dlSummary(): String {
+        val vprCount = keyframes.count { it.dlFeatures?.vprEmbedding != null }
+        val xfeatCount = keyframes.count { it.dlFeatures?.xfeatDescriptors != null }
+        return when {
+            vprCount > 0 && xfeatCount > 0 -> "VPR×$vprCount + XFeat×$xfeatCount"
+            vprCount > 0 -> "VPR×$vprCount"
+            xfeatCount > 0 -> "XFeat×$xfeatCount"
+            else -> "仅 ORB"
+        }
+    }
 
     fun triggerSummary(): String {
         val cmds = keyframes.filter { it.isTriggerPoint && it.triggerCommand != CommandType.NONE }
@@ -367,7 +386,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         allowGarageInherit: Boolean,
         approach: String = "南向北",
         lighting: String = "白天",
-        lens: LensType = LensType.LENS_1X
+        lens: LensType = LensType.LENS_1X,
+        onnxEngine: OnnxVisualEngine? = null
     ): Result<OrbRoutePack> = runCatching {
         val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
         require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
@@ -401,8 +421,13 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         triggerCommand = CommandType.NONE,
                         leadTimeMs = 0
                     )
+                    val dl = if (tpl != null && onnxEngine?.hasAnyVisionModel() == true) {
+                        onnxEngine.extractKeyframeFeatures(entryBmp)
+                    } else {
+                        null
+                    }
                     entryBmp.recycle()
-                    if (tpl != null) keyframes += tpl
+                    if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
                 }
             }
 
@@ -427,8 +452,13 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         triggerCommand = cmd,
                         leadTimeMs = entry.leadTimeMs
                     )
+                    val dl = if (tpl != null && onnxEngine?.hasAnyVisionModel() == true) {
+                        onnxEngine.extractKeyframeFeatures(bmp)
+                    } else {
+                        null
+                    }
                     bmp.recycle()
-                    if (tpl != null) keyframes += tpl
+                    if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
                 }
             }
         } finally {
@@ -525,6 +555,57 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         return res
     }
 
+    fun enrichPackWithDlFeatures(
+        context: Context,
+        packId: String,
+        onnxEngine: OnnxVisualEngine
+    ): Result<OrbRoutePack> = runCatching {
+        val pack = loadAllPacks().firstOrNull { it.packId == packId }
+            ?: error("未找到数据集: $packId")
+        require(onnxEngine.hasAnyVisionModel()) { "ONNX 视觉模型尚未加载，请先检查「设置 -> 暗光深度学习引擎」" }
+        require(pack.videoPath.isNotBlank()) { "该数据集缺少关联视频路径，无法补提深度特征" }
+
+        val uri = if (pack.videoPath.startsWith("/")) {
+            Uri.fromFile(File(pack.videoPath))
+        } else {
+            Uri.parse(pack.videoPath)
+        }
+        val sortedLabels = pack.labels.sortedBy { it.videoSeconds ?: 0.0 }
+        val retriever = MediaMetadataRetriever()
+        val updatedKeyframes = mutableListOf<OrbKeyframeTemplate>()
+        try {
+            retriever.setDataSource(context, uri)
+            val hasAutoEntry = pack.keyframes.any { it.id.endsWith("_entry_0") }
+            val firstSec = sortedLabels.firstOrNull()?.videoSeconds ?: 0.0
+            pack.keyframes.forEachIndexed { idx, kf ->
+                val sec = when {
+                    hasAutoEntry && idx == 0 -> (firstSec - 2.0).coerceAtLeast(0.2)
+                    hasAutoEntry -> sortedLabels.getOrNull(idx - 1)?.videoSeconds ?: firstSec
+                    else -> sortedLabels.getOrNull(idx)?.videoSeconds ?: firstSec
+                }
+                val bmp = retriever.getFrameAtTime(
+                    (sec * 1_000_000.0).toLong(),
+                    MediaMetadataRetriever.OPTION_CLOSEST
+                )
+                if (bmp != null) {
+                    val dl = onnxEngine.extractKeyframeFeatures(bmp)
+                    bmp.recycle()
+                    updatedKeyframes += kf.copy(dlFeatures = dl)
+                } else {
+                    updatedKeyframes += kf
+                }
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+        val updated = pack.copy(
+            routeVersion = "v1.2-m5-hybrid",
+            keyframes = updatedKeyframes
+        )
+        savePack(updated)
+        updated
+    }
+
     fun savePack(pack: OrbRoutePack): File {
         val kfArray = JSONArray()
         pack.keyframes.forEach { kf ->
@@ -540,6 +621,18 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 put("is_trigger_point", kf.isTriggerPoint)
                 put("trigger_command", kf.triggerCommand.wireName)
                 put("lead_time_ms", kf.leadTimeMs)
+                kf.dlFeatures?.let { dl ->
+                    dl.vprEmbedding?.let { vpr ->
+                        put("vpr_dim", vpr.size)
+                        put("vpr_b64", encodeFloatArrayB64(vpr))
+                    }
+                    if (dl.xfeatKeypointsXY != null && dl.xfeatDescriptors != null && dl.xfeatDescRows > 0) {
+                        put("xfeat_rows", dl.xfeatDescRows)
+                        put("xfeat_cols", dl.xfeatDescCols)
+                        put("xfeat_xy_b64", encodeFloatArrayB64(dl.xfeatKeypointsXY))
+                        put("xfeat_desc_b64", encodeFloatArrayB64(dl.xfeatDescriptors))
+                    }
+                }
             })
         }
 
@@ -664,6 +757,20 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             val descBytes = Base64.getMimeDecoder().decode(k.getString("descriptor_b64"))
             val cmd = runCatching { CommandType.valueOf(k.getString("trigger_command")) }
                 .getOrDefault(CommandType.NONE)
+            val vprB64 = k.optString("vpr_b64", "")
+            val xfXyB64 = k.optString("xfeat_xy_b64", "")
+            val xfDescB64 = k.optString("xfeat_desc_b64", "")
+            val dlFeatures = if (vprB64.isNotBlank() || xfDescB64.isNotBlank()) {
+                DlKeyframeFeatures(
+                    vprEmbedding = if (vprB64.isNotBlank()) decodeFloatArrayB64(vprB64) else null,
+                    xfeatKeypointsXY = if (xfXyB64.isNotBlank()) decodeFloatArrayB64(xfXyB64) else null,
+                    xfeatDescRows = k.optInt("xfeat_rows", 0),
+                    xfeatDescCols = k.optInt("xfeat_cols", 64),
+                    xfeatDescriptors = if (xfDescB64.isNotBlank()) decodeFloatArrayB64(xfDescB64) else null
+                )
+            } else {
+                null
+            }
             keyframes += OrbKeyframeTemplate(
                 id = k.getString("id"),
                 sequenceIndex = k.getInt("sequence_index"),
@@ -673,7 +780,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 descriptorBytes = descBytes,
                 isTriggerPoint = k.getBoolean("is_trigger_point"),
                 triggerCommand = cmd,
-                leadTimeMs = k.getInt("lead_time_ms")
+                leadTimeMs = k.getInt("lead_time_ms"),
+                dlFeatures = dlFeatures
             )
         }
         val labelsJson = obj.optJSONArray("labels")
@@ -786,6 +894,18 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         private fun shortSha256Hex(input: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
             return bytes.take(4).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        }
+
+        private fun encodeFloatArrayB64(arr: FloatArray): String {
+            val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            arr.forEach { bb.putFloat(it) }
+            return Base64.getEncoder().encodeToString(bb.array())
+        }
+
+        private fun decodeFloatArrayB64(b64: String): FloatArray {
+            val bytes = Base64.getMimeDecoder().decode(b64)
+            val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            return FloatArray(fb.remaining()) { fb.get() }
         }
     }
 }
