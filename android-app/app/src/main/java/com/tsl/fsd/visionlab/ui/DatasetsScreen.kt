@@ -96,6 +96,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -1522,54 +1523,71 @@ private fun VideoRecorderDialog(
                     }
                 }
 
-                // 录制前调平提示
-                if (!isRecording && hasCameraPerm && attitude.available) {
-                    Text(
-                        text = if (attitude.isLevel) {
-                            "✓ 采集端已水平（十字参考线中心对准目标即可开始录制）"
-                        } else {
-                            "⚠ 录制前请先调平支架：水平倾角 ${"%.1f".format(attitude.rollDeg)}°（目标 ≤3°）、俯仰 ${"%.1f".format(attitude.pitchDeg)}°（目标 ≤12°）"
-                        },
-                        color = if (attitude.isLevel) AccentCyan else WarnAmber,
-                        fontSize = 11.sp
-                    )
+                // 录制前调平提示卡：仅在未调平时出现，避免与预览内读数重复
+                if (!isRecording && hasCameraPerm && attitude.available && !attitude.isLevel) {
+                    Surface(
+                        color = WarnAmberBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text("⚠", color = WarnAmber, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "请先调平支架：水平 ${"%.1f".format(attitude.rollDeg)}°（≤3°）· 俯仰 ${"%.1f".format(attitude.pitchDeg)}°（≤12°）",
+                                color = WarnAmber,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "🎤 语音备注自动识别",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Switch(
-                        checked = voiceMemoEnabled && hasMicPerm,
-                        onCheckedChange = { wantOn ->
-                            if (wantOn && !hasMicPerm) {
-                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else {
-                                voiceMemoEnabled = wantOn
-                            }
-                        },
-                        enabled = !isRecording
-                    )
-                    Text(
-                        text = when {
-                            !hasMicPerm -> "未授权麦克风"
-                            !voiceMemoEnabled -> "已关闭"
-                            else -> "开启中（口述「进小区东门 / 前方左转」等）"
-                        },
-                        color = TextSecondary,
-                        fontSize = 10.sp
-                    )
-                }
-                if (isRecording && voiceMemoEnabled && hasMicPerm) {
-                    Text(
-                        text = "语音监听状态：$memoStatus（备注将自动成为回放书签）",
-                        color = TextSecondary,
-                        fontSize = 10.sp,
-                        maxLines = 1
-                    )
+                Surface(
+                    color = CardDark,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("🎤", fontSize = 15.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "语音备注自动识别",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = when {
+                                    !hasMicPerm -> "需授予麦克风权限后使用"
+                                    !voiceMemoEnabled -> "已关闭"
+                                    isRecording -> memoStatus
+                                    else -> "录制时口述备注，自动生成回放书签"
+                                },
+                                color = TextSecondary,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = voiceMemoEnabled && hasMicPerm,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn && !hasMicPerm) {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    voiceMemoEnabled = wantOn
+                                }
+                            },
+                            enabled = !isRecording
+                        )
+                    }
                 }
 
                 if (isRecording) {
