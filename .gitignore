@@ -8,6 +8,9 @@ android-app/app/build/
 android-app/local.properties
 *.iml
 .idea/
+# Build & distribution outputs
+dist/
+
 # Python & PC studio runtime files
 __pycache__/
 *.pyc

@@ -2,6 +2,8 @@
 
 > **单摄像头 · 后视镜固定路线记忆 · 多来向视觉识别 · Wi-Fi/BLE 室内围栏 · 标准化转向指令输出**  
 > 面向车载日常高频场景（小区门口、公司附近复杂路口、地下车库）的视觉导航实验平台：先在 **Android 手机** 跑通「后视镜录制 → 多方向标注（或 PC 大屏标注扫码同步）→ OpenCV ORB 匹配 → 语音验证 → 外部指令输出」完整闭环，再按验收门槛平滑演进至 **ESP32-CAN 转向拨杆桥接**、**ESP32-P4** 及 **开源行车记录仪 / 边缘 NPU 硬件**。
+>
+> **📦 成品下载（Releases）**：前往 [**GitHub Releases (v0.6.0)**](https://github.com/Ronnie2026/Tsl-FSD-VisionLab/releases/tag/v0.6.0) 可直接下载已编译好的 **Android 安装包（`.apk`）** 与 **PC 标注工作台便携包（`.zip`）**。
 
 ---
 
@@ -252,9 +254,26 @@ python3 tools/dataset_hub/auto_prelabel.py \
 
 ## 8. 项目目录结构与核心模块索引
 
+### 8.1 各文件夹职责一览表
+
+| 文件夹 / 路径 | 核心职责与定位 | 主要技术栈 / 适用对象 |
+| :--- | :--- | :--- |
+| **[`android-app/`](android-app/app/build.gradle.kts)** | **Android 车用主客户端**（后视镜录制、多来向标注、OpenCV ORB 实时识别、Wi-Fi/BLE 信标扫描、语音/HUD 提示、HTTP/WS/ESP32 外部网关、扫码同步与 7 套 JVM 单元测试） | Kotlin + Jetpack Compose + CameraX + OpenCV 4.9 + ZXing |
+| **[`vision-core/`](vision-core/CMakeLists.txt)** | **跨平台 C++17 视觉导航内核**（封装地理围栏、正反来向序列状态机与地库失锁继承规则，独立于 Android UI，含 CTest 单元测试，供桌面评测与未来 NDK/Linux/边缘板复用） | C++17 + CMake + CTest |
+| **[`tools/pc_studio/`](tools/pc_studio/server.py)** | **独立 PC 端视频标注与局域网同步工作台**（浏览器大屏播放视频、快捷键打标、生成离线二维码、UDP 局域网广播发现、HTTP 拉取与 ADB 直推） | 纯 Python 3 标准库 + HTML/JS |
+| **[`tools/dataset_hub/`](tools/dataset_hub/README.md)** | **开源道路数据集导入与自动预标注工具链**（支持将 YOLO/COCO 标注转为 App JSON，或用 YOLO11n 对录屏视频自动抽帧预打标） | Python 3 + Ultralytics YOLO11n（可选） |
+| **[`datasets/`](datasets/catalog/coco_road_classes.json)** | **类别映射词典与示例数据**（`catalog/` 存放 COCO 80 类及 TT100K 中国交通标志映射；`samples/` 存放示例 YOLO 数据集与可直接导入手机的 `tsl_road_prelabels.json`） | JSON + YOLO 标注格式 |
+| **[`protocol/`](protocol/command-schema.json)** | **跨端标准化通信协议规范**（定义 HTTP/WS/MQTT 标准指令 JSON Schema，含 `L/R/S/C/N` 短码，以及 Phase 2 ESP32-CAN 13 字节二进制帧与安全锁） | JSON Schema + Markdown 协议规范 |
+| **[`docs/`](docs/architecture.md)** | **架构设计、验收标准与离线研究原型**（包含详细分层架构图、状态机、路测与独立盲测清单，以及原始离线 HTML 交互原型） | Markdown + 离线 HTML 原型 |
+| **[`scripts/`](scripts/build_all.sh)** | **一键全平台编译与发布打包脚本**（串联测试 `vision-core`、编译 Android APK、打包带跨平台启动脚本的 PC 便携版到 `dist/`） | Bash + CMake + Gradle |
+
+### 8.2 完整仓库目录树
+
 ```text
 Tsl-FSD-VisionLab/
 ├── README.md                                       # 项目全景文档、架构、选型与使用指南（本文档）
+├── scripts/
+│   └── build_all.sh                                # 一键编译 vision-core + Android APK + PC 便携版脚本
 ├── docs/
 │   ├── research/tesla-fsd-vision-navigate.html     # 初始离线交互原型与硬件/开源调研
 │   ├── architecture.md                             # 系统分层架构、数据契约与状态机设计
@@ -297,7 +316,14 @@ Tsl-FSD-VisionLab/
 
 ## 9. 本地构建、测试与真机部署
 
-1. **体验离线研究原型**：直接在浏览器打开 [`docs/research/tesla-fsd-vision-navigate.html`](docs/research/tesla-fsd-vision-navigate.html)。
+1. **一键全平台编译打包（同时产出 C++ 测试、Android APK 与 PC 便携包）**：
+   ```bash
+   ./scripts/build_all.sh v0.6.0
+   # 产物位于 dist/ 目录：
+   # - dist/Tsl-FSD-VisionLab-Android-v0.6.0-debug.apk
+   # - dist/Tsl-FSD-VisionLab-PC-Studio-v0.6.0.zip
+   ```
+2. **体验离线研究原型**：直接在浏览器打开 [`docs/research/tesla-fsd-vision-navigate.html`](docs/research/tesla-fsd-vision-navigate.html)。
 2. **编译并测试跨平台 C++17 核心（`vision-core/`）**：
    ```bash
    cmake -S vision-core -B vision-core/build
