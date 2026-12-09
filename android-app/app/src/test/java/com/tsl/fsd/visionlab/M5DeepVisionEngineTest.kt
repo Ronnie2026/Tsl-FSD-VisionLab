@@ -282,4 +282,25 @@ class M5DeepVisionEngineTest {
         assertTrue(json.contains("\"intent_command\": \"LEFT_TURN\""))
         assertTrue(json.contains("\"orb_keypoints\": 240"))
     }
+
+    @Test
+    fun `tt100k 42-class decoder maps chinese traffic signs accurately`() {
+        assertEquals(42, OnnxYoloDetector.TT100K_CLASSES.size)
+        // [1, 4 + 42, 2]
+        val matrix = Array(46) { FloatArray(2) }
+        matrix[0][0] = 320f; matrix[1][0] = 200f; matrix[2][0] = 60f; matrix[3][0] = 60f
+        matrix[4 + 2][0] = 0.88f // index 2 = i5 (左转标志)
+        matrix[0][1] = 150f; matrix[1][1] = 180f; matrix[2][1] = 50f; matrix[3][1] = 50f
+        matrix[4 + 34][1] = 0.79f // index 34 = pn (禁止停车)
+
+        val dets = OnnxYoloDetector.decodeRawOutput(
+            rawValue = arrayOf(matrix),
+            confThresh = 0.35f,
+            iouThresh = 0.45f,
+            classNames = OnnxYoloDetector.TT100K_CLASSES
+        )
+        assertEquals(2, dets.size)
+        assertEquals("左转标志(i5)", dets[0].label)
+        assertEquals("禁止停车(pn)", dets[1].label)
+    }
 }

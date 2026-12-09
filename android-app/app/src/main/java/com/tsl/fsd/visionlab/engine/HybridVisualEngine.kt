@@ -27,7 +27,8 @@ class HybridVisualEngine(
         packs: List<MultiPackMatchInput>,
         mode: VisionBackendMode,
         adaptiveLowLight: Boolean = true,
-        yoloAssistEnabled: Boolean = true
+        yoloAssistEnabled: Boolean = true,
+        yoloTt100kEnabled: Boolean = false
     ): HybridEngineResult {
         val t0 = System.nanoTime()
         if (width <= 0 || height <= 0 || rowStride < width || packs.isEmpty()) {
@@ -82,9 +83,21 @@ class HybridVisualEngine(
 
             // YOLO 地标辅助检测每 4 帧执行一次，降低端侧算力开销
             val frameIdx = frameCounter.incrementAndGet()
-            val yoloDetections = if (yoloAssistEnabled && mode != VisionBackendMode.ORB_ONLY && onnxEngine.hasYoloModel()) {
+            val anyYoloOn = (yoloAssistEnabled && onnxEngine.hasYoloModel()) ||
+                (yoloTt100kEnabled && onnxEngine.hasTt100kModel())
+            val yoloDetections = if (anyYoloOn && mode != VisionBackendMode.ORB_ONLY) {
                 if (frameIdx % 4 == 1) {
-                    onnxEngine.detectYoloFromGray(enhancedBytes, outW, outH).also {
+                    val coco = if (yoloAssistEnabled && onnxEngine.hasYoloModel()) {
+                        onnxEngine.detectYoloFromGray(enhancedBytes, outW, outH)
+                    } else {
+                        emptyList()
+                    }
+                    val tt100k = if (yoloTt100kEnabled && onnxEngine.hasTt100kModel()) {
+                        onnxEngine.detectTt100kFromGray(enhancedBytes, outW, outH)
+                    } else {
+                        emptyList()
+                    }
+                    (tt100k + coco).take(12).also {
                         lastYoloDetections = it
                     }
                 } else {

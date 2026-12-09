@@ -31,6 +31,15 @@ object OnnxYoloDetector {
         "toothbrush"
     )
 
+    val TT100K_CLASSES = listOf(
+        "i2", "i4", "i5", "il100", "il60", "il80", "io", "ip",
+        "p10", "p11", "p12", "p19", "p23", "p26", "p17", "p3",
+        "p5", "p6", "pg", "ph4", "ph4.5", "pl100", "pl120", "pl20",
+        "pl30", "pl40", "pl5", "pl50", "pl60", "pl70", "pl80",
+        "pm20", "pm30", "pm55", "pn", "pne", "po", "pr40",
+        "w13", "w55", "w57", "w59"
+    )
+
     private val ZH_CLASS_HINTS = mapOf(
         "traffic light" to "红绿灯",
         "stop sign" to "停车牌",
@@ -40,7 +49,49 @@ object OnnxYoloDetector {
         "motorcycle" to "二轮车",
         "bicycle" to "自行车",
         "person" to "行人",
-        "parking meter" to "收费桩"
+        "parking meter" to "收费桩",
+        "i2" to "靠右侧行驶(i2)",
+        "i4" to "直行标志(i4)",
+        "i5" to "左转标志(i5)",
+        "il60" to "最低限速60",
+        "il80" to "最低限速80",
+        "il100" to "最低限速100",
+        "io" to "指示标志(io)",
+        "ip" to "人行横道(ip)",
+        "p3" to "禁大客车(p3)",
+        "p5" to "禁掉头(p5)",
+        "p6" to "禁非机动车(p6)",
+        "p10" to "禁机动车(p10)",
+        "p11" to "禁鸣笛(p11)",
+        "p12" to "禁二轮车(p12)",
+        "p17" to "禁令(p17)",
+        "p19" to "禁右转(p19)",
+        "p23" to "禁掉头(p23)",
+        "p26" to "禁货车(p26)",
+        "pg" to "减速让行(pg)",
+        "ph4" to "限高4m",
+        "ph4.5" to "限高4.5m",
+        "pl5" to "限速5",
+        "pl20" to "限速20",
+        "pl30" to "限速30",
+        "pl40" to "限速40",
+        "pl50" to "限速50",
+        "pl60" to "限速60",
+        "pl70" to "限速70",
+        "pl80" to "限速80",
+        "pl100" to "限速100",
+        "pl120" to "限速120",
+        "pm20" to "限重20t",
+        "pm30" to "限重30t",
+        "pm55" to "限重55t",
+        "pn" to "禁止停车(pn)",
+        "pne" to "禁止驶入(pne)",
+        "po" to "禁令标志(po)",
+        "pr40" to "解除限速40",
+        "w13" to "注意行人(w13)",
+        "w55" to "注意儿童(w55)",
+        "w57" to "注意行人(w57)",
+        "w59" to "注意危险(w59)"
     )
 
     fun detectFromGrayBuffer(

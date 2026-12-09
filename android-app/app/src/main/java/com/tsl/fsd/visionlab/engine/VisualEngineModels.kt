@@ -34,7 +34,8 @@ data class IlluminationMetrics(
 enum class OnnxModelKind(val defaultFileName: String, val displayName: String) {
     VPR_GLOBAL("vpr_mobilenetv3_gem.onnx", "暗光全局 VPR (256D)"),
     XFEAT_LOCAL("xfeat_m5.onnx", "XFeat 局部特征 (64D)"),
-    YOLO_LANDMARK("yolo11n_landmarks.onnx", "YOLO11n 地标检测")
+    YOLO_LANDMARK("yolo11n_landmarks.onnx", "YOLO11n COCO 地标检测"),
+    YOLO_TT100K("yolo_tt100k.onnx", "YOLO TT100K 中国交通标志")
 }
 
 data class OnnxModelStatus(

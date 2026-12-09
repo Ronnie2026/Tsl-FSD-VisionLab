@@ -92,7 +92,8 @@ class CommandDispatcher(context: Context) {
             ),
             adaptiveLowLightEnabled = prefs.getBoolean("adaptive_low_light", defaults.adaptiveLowLightEnabled),
             nnapiEnabled = prefs.getBoolean("nnapi_enabled", defaults.nnapiEnabled),
-            yoloAssistEnabled = prefs.getBoolean("yolo_assist_enabled", defaults.yoloAssistEnabled)
+            yoloAssistEnabled = prefs.getBoolean("yolo_assist_enabled", defaults.yoloAssistEnabled),
+            yoloTt100kEnabled = prefs.getBoolean("yolo_tt100k_enabled", defaults.yoloTt100kEnabled)
         )
     }
 
@@ -114,6 +115,7 @@ class CommandDispatcher(context: Context) {
             .putBoolean("adaptive_low_light", cfg.adaptiveLowLightEnabled)
             .putBoolean("nnapi_enabled", cfg.nnapiEnabled)
             .putBoolean("yolo_assist_enabled", cfg.yoloAssistEnabled)
+            .putBoolean("yolo_tt100k_enabled", cfg.yoloTt100kEnabled)
             .apply()
     }
 

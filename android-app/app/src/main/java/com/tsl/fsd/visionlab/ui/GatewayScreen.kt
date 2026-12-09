@@ -748,8 +748,9 @@ fun GatewayScreen(container: AppContainer) {
                 val xfeatReady = onnxStatuses[OnnxModelKind.XFEAT_LOCAL]?.loaded == true
                 val vprReady = onnxStatuses[OnnxModelKind.VPR_GLOBAL]?.loaded == true
                 val yoloReady = onnxStatuses[OnnxModelKind.YOLO_LANDMARK]?.loaded == true
+                val tt100kReady = onnxStatuses[OnnxModelKind.YOLO_TT100K]?.loaded == true
                 Text(
-                    text = "内置模型：XFeat(64D) ${if (xfeatReady) "✓" else "✗"} · VPR(256D) ${if (vprReady) "✓" else "✗"} · YOLO(COCO) ${if (yoloReady) "✓" else "✗"}",
+                    text = "内置模型：XFeat ${if (xfeatReady) "✓" else "✗"} · VPR ${if (vprReady) "✓" else "✗"} · COCO ${if (yoloReady) "✓" else "✗"} · TT100K ${if (tt100kReady) "✓" else "✗"}",
                     color = if (xfeatReady && vprReady) AccentCyan else TextSecondary,
                     fontSize = 12.sp
                 )
@@ -760,12 +761,27 @@ fun GatewayScreen(container: AppContainer) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("YOLO 地标辅助检测（默认开启，可关闭）", color = TextPrimary, fontSize = 13.sp)
+                        Text("YOLO COCO 地标辅助检测（默认开启）", color = TextPrimary, fontSize = 13.sp)
                         Text("行车 HUD 实时显示 COCO 目标反馈（不主导转向决策）", color = TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
                         checked = cfg.yoloAssistEnabled,
                         onCheckedChange = { container.setYoloAssistEnabled(it) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("YOLO TT100K 中国交通标志（按需开启）", color = TextPrimary, fontSize = 13.sp)
+                        Text("检测左/右转弯牌、限速、禁止标志等 42 类国标路牌", color = TextSecondary, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = cfg.yoloTt100kEnabled,
+                        onCheckedChange = { container.setYoloTt100kEnabled(it) }
                     )
                 }
 

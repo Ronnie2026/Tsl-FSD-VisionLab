@@ -127,10 +127,12 @@ object FrameSemanticAnalyzer {
 
             val detections = if (!includeSemanticBoxes) {
                 emptyList()
-            } else if (onnxEngine?.hasYoloModel() == true) {
+            } else if (onnxEngine != null && (onnxEngine.hasYoloModel() || onnxEngine.hasTt100kModel())) {
                 val bytes = ByteArray(enhanced.rows() * enhanced.cols())
                 enhanced.get(0, 0, bytes)
-                onnxEngine.detectYoloFromGray(bytes, enhanced.cols(), enhanced.rows())
+                val tt = if (onnxEngine.hasTt100kModel()) onnxEngine.detectTt100kFromGray(bytes, enhanced.cols(), enhanced.rows()) else emptyList()
+                val coco = if (onnxEngine.hasYoloModel()) onnxEngine.detectYoloFromGray(bytes, enhanced.cols(), enhanced.rows()) else emptyList()
+                (tt + coco).take(12)
             } else {
                 extractSalientLandmarkBoxes(enhanced)
             }

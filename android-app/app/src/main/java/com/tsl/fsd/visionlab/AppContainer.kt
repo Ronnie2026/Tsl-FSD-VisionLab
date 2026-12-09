@@ -421,7 +421,12 @@ class AppContainer(context: Context) {
 
     fun setYoloAssistEnabled(enabled: Boolean) {
         dispatcher.updateConfig { it.copy(yoloAssistEnabled = enabled) }
-        if (!enabled) _yoloDetections.value = emptyList()
+        if (!enabled && !gatewayConfig.value.yoloTt100kEnabled) _yoloDetections.value = emptyList()
+    }
+
+    fun setYoloTt100kEnabled(enabled: Boolean) {
+        dispatcher.updateConfig { it.copy(yoloTt100kEnabled = enabled) }
+        if (!enabled && !gatewayConfig.value.yoloAssistEnabled) _yoloDetections.value = emptyList()
     }
 
     fun importOnnxModel(kind: OnnxModelKind, uri: Uri, onComplete: (Result<OnnxModelStatus>) -> Unit) {
@@ -644,7 +649,8 @@ class AppContainer(context: Context) {
                 },
                 mode = cfg.visionBackendMode,
                 adaptiveLowLight = cfg.adaptiveLowLightEnabled,
-                yoloAssistEnabled = cfg.yoloAssistEnabled
+                yoloAssistEnabled = cfg.yoloAssistEnabled,
+                yoloTt100kEnabled = cfg.yoloTt100kEnabled
             )
             _illumination.value = hybrid.illumination
             _yoloDetections.value = hybrid.yoloDetections

@@ -25,6 +25,8 @@ class OnnxVisualEngine(
 
     fun hasYoloModel(): Boolean = modelManager.getSession(OnnxModelKind.YOLO_LANDMARK) != null
 
+    fun hasTt100kModel(): Boolean = modelManager.getSession(OnnxModelKind.YOLO_TT100K) != null
+
     /**
      * 从 Bitmap 抽取关键帧深度特征（用于离线建库 / 补提数据集特征）。
      */
@@ -175,7 +177,13 @@ class OnnxVisualEngine(
     fun detectYoloFromGray(grayBytes: ByteArray, srcW: Int, srcH: Int): List<YoloDetection> {
         val env = modelManager.getEnvironment() ?: return emptyList()
         val session = modelManager.getSession(OnnxModelKind.YOLO_LANDMARK) ?: return emptyList()
-        return OnnxYoloDetector.detectFromGrayBuffer(env, session, grayBytes, srcW, srcH)
+        return OnnxYoloDetector.detectFromGrayBuffer(env, session, grayBytes, srcW, srcH, classNames = OnnxYoloDetector.COCO_CLASSES)
+    }
+
+    fun detectTt100kFromGray(grayBytes: ByteArray, srcW: Int, srcH: Int): List<YoloDetection> {
+        val env = modelManager.getEnvironment() ?: return emptyList()
+        val session = modelManager.getSession(OnnxModelKind.YOLO_TT100K) ?: return emptyList()
+        return OnnxYoloDetector.detectFromGrayBuffer(env, session, grayBytes, srcW, srcH, confThresh = 0.35f, classNames = OnnxYoloDetector.TT100K_CLASSES)
     }
 
     fun countXFeatHomographyInliers(
