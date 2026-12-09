@@ -71,10 +71,10 @@ object HelpGuideContent {
             )
         ),
         HelpSection(
-            title = "5. M5 暗光深度学习引擎（ONNX Runtime）",
+            title = "5. M5 暗光深度学习引擎（开箱三路融合）",
             bullets = listOf(
-                "在「设置 -> 4. M5 暗光深度学习引擎」可切换「仅 ORB / ORB+暗光 DL 融合 / 深度模型主引擎」，默认开启自适应 Gamma+CLAHE 暗光增强与 NNAPI 加速。",
-                "支持热导入自定义微调的 vpr_mobilenetv3_gem.onnx、xfeat_m5.onnx 与 yolo11n_landmarks.onnx；旧数据集可在「数据集」页点击「补提 M5 深度特征」一键升级。"
+                "在「设置 -> 4. M5 暗光深度学习引擎」默认开启「ORB + 暗光 DL 融合」与自适应 Gamma+CLAHE 增强，内置 XFeat(64D) 与 VPR(256D) 模型自动协同认路。",
+                "旧数据集可在「数据集」页点击「补提 M5 深度特征」一键升级；如需扩展自定义 .onnx 或 YOLO 检测，可展开「高级模型扩展」进行配置。"
             )
         )
     )

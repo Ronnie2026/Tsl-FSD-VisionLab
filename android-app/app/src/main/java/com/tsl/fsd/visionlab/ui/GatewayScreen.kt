@@ -115,6 +115,7 @@ fun GatewayScreen(container: AppContainer) {
 
     var expandActivationDetails by remember { mutableStateOf(false) }
     var expandExternalDetails by remember { mutableStateOf(false) }
+    var expandAdvancedDlModels by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
     val crashCount = remember(showLogDialog) { AppLogManager.crashLogCount() }
 
@@ -744,78 +745,95 @@ fun GatewayScreen(container: AppContainer) {
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("YOLO 地标辅助检测", color = TextPrimary, fontSize = 13.sp)
-                        Text("导入 yolo11n_landmarks.onnx 后辅助增强红绿灯/柱号置信度", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = cfg.yoloAssistEnabled,
-                        onCheckedChange = { container.setYoloAssistEnabled(it) }
-                    )
-                }
+                val xfeatReady = onnxStatuses[OnnxModelKind.XFEAT_LOCAL]?.loaded == true
+                val vprReady = onnxStatuses[OnnxModelKind.VPR_GLOBAL]?.loaded == true
+                Text(
+                    text = "内置融合引擎：XFeat(64D) ${if (xfeatReady) "已就绪" else "未就绪"} · VPR(256D) ${if (vprReady) "已就绪" else "未就绪"}",
+                    color = if (xfeatReady && vprReady) AccentCyan else TextSecondary,
+                    fontSize = 12.sp
+                )
 
-                OnnxModelKind.entries.forEach { kind ->
-                    val status = onnxStatuses[kind]
-                    val loaded = status?.loaded == true
-                    val isCustom = container.onnxModelManager.hasCustomModel(kind)
-                    Surface(
-                        color = CardElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, BorderLine),
-                        modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = if (expandAdvancedDlModels) "▾ 收起高级模型扩展" else "▸ 高级模型扩展（自定义 .onnx / YOLO，可选）",
+                    color = AccentCyan,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { expandAdvancedDlModels = !expandAdvancedDlModels }
+                )
+
+                if (expandAdvancedDlModels) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("YOLO 地标辅助检测（高级可选）", color = TextPrimary, fontSize = 13.sp)
+                            Text("导入自定义 yolo11n_landmarks.onnx 后辅助增强地标置信度", color = TextSecondary, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = cfg.yoloAssistEnabled,
+                            onCheckedChange = { container.setYoloAssistEnabled(it) }
+                        )
+                    }
+
+                    OnnxModelKind.entries.forEach { kind ->
+                        val status = onnxStatuses[kind]
+                        val loaded = status?.loaded == true
+                        val isCustom = container.onnxModelManager.hasCustomModel(kind)
+                        Surface(
+                            color = CardElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, BorderLine),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(kind.displayName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(
-                                    text = if (loaded) "已就绪" else "未加载",
-                                    color = if (loaded) AccentCyan else TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(
-                                text = "${status?.sourceLabel ?: "未知"} · ${status?.provider ?: "-"} · ${status?.inputShape ?: "-"}",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                            if (!status?.error.isNullOrBlank()) {
-                                Text("错误: ${status?.error}", color = WarnAmber, fontSize = 11.sp)
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            Column(
+                                modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                OutlinedButton(
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    onClick = {
-                                        pendingImportModelKind = kind
-                                        onnxPickerLauncher.launch(arrayOf("*/*"))
-                                    }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("导入 .onnx", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                    Text(kind.displayName, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(
+                                        text = if (loaded) "已就绪" else "未加载",
+                                        color = if (loaded) AccentCyan else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                if (isCustom) {
-                                    TextButton(
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                Text(
+                                    text = "${status?.sourceLabel ?: "未知"} · ${status?.provider ?: "-"} · ${status?.inputShape ?: "-"}",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                if (!status?.error.isNullOrBlank()) {
+                                    Text("错误: ${status?.error}", color = WarnAmber, fontSize = 11.sp)
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    OutlinedButton(
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         onClick = {
-                                            container.removeCustomOnnxModel(kind)
-                                            Toast.makeText(context, "已恢复 ${kind.defaultFileName} 默认配置", Toast.LENGTH_SHORT).show()
+                                            pendingImportModelKind = kind
+                                            onnxPickerLauncher.launch(arrayOf("*/*"))
                                         }
                                     ) {
-                                        Text("恢复内置", fontSize = 11.sp, color = WarnAmber, maxLines = 1, softWrap = false)
+                                        Text("导入 .onnx", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                                    }
+                                    if (isCustom) {
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            onClick = {
+                                                container.removeCustomOnnxModel(kind)
+                                                Toast.makeText(context, "已恢复 ${kind.defaultFileName} 默认配置", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Text("恢复内置", fontSize = 11.sp, color = WarnAmber, maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
                             }
