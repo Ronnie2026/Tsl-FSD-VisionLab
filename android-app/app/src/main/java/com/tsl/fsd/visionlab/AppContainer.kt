@@ -28,6 +28,7 @@ import com.tsl.fsd.visionlab.model.IndoorBeaconFence
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.model.RouteDefinition
+import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.model.SessionInfo
 import com.tsl.fsd.visionlab.recorder.BeaconGroup
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
@@ -314,6 +315,7 @@ class AppContainer(context: Context) {
         allowGarageInherit: Boolean = false,
         attachSceneIds: List<String> = emptyList(),
         enableSemanticExport: Boolean = true,
+        voiceMemos: List<VoiceMemoEntry> = emptyList(),
         onComplete: (Result<OrbRoutePack>) -> Unit
     ) {
         ioScope.launch {
@@ -338,7 +340,8 @@ class AppContainer(context: Context) {
                 lighting = lighting,
                 lens = _selectedLens.value,
                 onnxEngine = onnxVisualEngine,
-                enableSemanticExport = enableSemanticExport
+                enableSemanticExport = enableSemanticExport,
+                voiceMemos = voiceMemos
             )
             result.onSuccess { pack ->
                 if (attachSceneIds.isNotEmpty()) {

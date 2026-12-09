@@ -110,7 +110,10 @@ import com.tsl.fsd.visionlab.gateway.PcLanSyncClient
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LabelEntry
+import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
+import com.tsl.fsd.visionlab.recorder.VoiceMemoRecognizer
+import com.tsl.fsd.visionlab.sensor.OrientationSensorHelper
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BgDark
@@ -463,6 +466,7 @@ private fun DatasetEditorView(
     var saving by remember { mutableStateOf(false) }
     var showRecorderDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var voiceMemos by remember(initialDraft) { mutableStateOf<List<VoiceMemoEntry>>(emptyList()) }
     val allScenes by container.scenes.collectAsState()
     var attachSceneIds by remember(initialDraft) { mutableStateOf(emptySet<String>()) }
 
@@ -858,6 +862,68 @@ private fun DatasetEditorView(
                         }
                     }
 
+                    // 🎤 语音备注书签：录制时口述的备注，点击直接跳转对应画面（长视频免逐帧回看）
+                    if (voiceMemos.isNotEmpty()) {
+                        Text(
+                            text = "🎤 语音备注书签（${voiceMemos.size} 条，点击跳转；识别出方向的备注可一键转标定点）：",
+                            color = AccentCyan,
+                            fontSize = 11.sp
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            voiceMemos.sortedBy { it.videoSeconds }.forEach { memo ->
+                                val suggested = runCatching { CommandType.valueOf(memo.suggestedCommand) }
+                                    .getOrElse { CommandType.NONE }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        color = CardElevated,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, if (suggested != CommandType.NONE) AccentCyan else BorderLine),
+                                        modifier = Modifier.clickable {
+                                            isPlaying = false
+                                            sliderSec = memo.videoSeconds.toFloat().coerceIn(0f, durationSec.coerceAtLeast(1f))
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "🎤${"%.1f".format(memo.videoSeconds)}s ${memo.text.take(12)}",
+                                            color = TextPrimary,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (suggested != CommandType.NONE) {
+                                        TextButton(
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            onClick = {
+                                                val entry = LabelEntry(
+                                                    sessionId = "voice_memo",
+                                                    routeId = name.trim().ifBlank { "dataset" },
+                                                    scenario = "road_recording",
+                                                    lens = container.selectedLens.value.wireName,
+                                                    approach = approach,
+                                                    videoSeconds = (memo.videoSeconds * 10f).toInt() / 10.0,
+                                                    replayStep = null,
+                                                    direction = suggested.labelZh,
+                                                    command = suggested.wireName,
+                                                    leadTimeMs = 2500,
+                                                    landmarkNote = memo.text,
+                                                    state = "candidate"
+                                                )
+                                                labels = (labels + entry).sortedBy { it.videoSeconds ?: 0.0 }
+                                                needReextract = true
+                                                Toast.makeText(context, "已按语音备注加入「${suggested.labelZh}」标定点 @ ${memo.videoSeconds}s", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Text("+${suggested.labelZh}", fontSize = 10.sp, color = AccentCyan)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Text("方式 A · 播放或拖动到路口瞬间直接打点：", color = TextSecondary, fontSize = 11.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
@@ -1070,7 +1136,8 @@ private fun DatasetEditorView(
                     lighting = lighting,
                     allowGarageInherit = allowGarage,
                     attachSceneIds = attachSceneIds.toList(),
-                    enableSemanticExport = semanticAssistEnabled
+                    enableSemanticExport = semanticAssistEnabled,
+                    voiceMemos = voiceMemos
                 ) { res ->
                     saving = false
                     res.onSuccess { pack ->
@@ -1123,9 +1190,10 @@ private fun DatasetEditorView(
         VideoRecorderDialog(
             outputFile = remember(name) { container.createDatasetVideoOutputFile(name.ifBlank { "dataset" }) },
             onDismiss = { showRecorderDialog = false },
-            onRecorded = { file, marks ->
+            onRecorded = { file, marks, memos ->
                 videoUri = Uri.fromFile(file)
                 videoPathHint = file.absolutePath
+                voiceMemos = memos
                 if (marks.isNotEmpty()) {
                     val route = name.trim().ifBlank { "dataset" }
                     val lensWire = container.selectedLens.value.wireName
@@ -1150,12 +1218,15 @@ private fun DatasetEditorView(
                 }
                 needReextract = true
                 showRecorderDialog = false
-                val msg = if (marks.isNotEmpty()) {
-                    "录制完成并已自动带入 ${marks.size} 个车内打点，可直接保存"
-                } else {
-                    "视频录制完成，可点「整段→左/右转」或播放打点"
+                val msg = buildString {
+                    append(if (marks.isNotEmpty()) {
+                        "录制完成并已自动带入 ${marks.size} 个车内打点，可直接保存"
+                    } else {
+                        "视频录制完成，可点「整段→左/右转」或播放打点"
+                    })
+                    if (memos.isNotEmpty()) append("；🎤 语音备注 ${memos.size} 条已生成回放书签")
                 }
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         )
     }
@@ -1201,7 +1272,7 @@ internal fun evaluateLabelHealth(labels: List<LabelEntry>, durationSec: Float): 
 private fun VideoRecorderDialog(
     outputFile: File,
     onDismiss: () -> Unit,
-    onRecorded: (File, List<Pair<Double, CommandType>>) -> Unit
+    onRecorded: (File, List<Pair<Double, CommandType>>, List<VoiceMemoEntry>) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1212,9 +1283,26 @@ private fun VideoRecorderDialog(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasCameraPerm = granted
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
     }
+    // 需要在 camera 回调里串行申请麦克风权限，用 ref 中转
+    var micPermLauncherRef by remember { mutableStateOf<androidx.activity.result.ActivityResultLauncher<String>?>(null) }
+    var voiceMemoEnabled by remember { mutableStateOf(true) }
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCameraPerm = granted
+        if (granted && !hasMicPerm) {
+            micPermLauncherRef?.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMicPerm = granted
+        if (!granted) voiceMemoEnabled = false
+    }
+    micPermLauncherRef = micPermLauncher
 
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
@@ -1223,6 +1311,23 @@ private fun VideoRecorderDialog(
     var elapsedSec by remember { mutableIntStateOf(0) }
     var recordStartMs by remember { mutableStateOf(0L) }
     var recordedMarks by remember { mutableStateOf<List<Pair<Double, CommandType>>>(emptyList()) }
+
+    // 采集端水平/垂直姿态（录制前调平 + 录制中十字参考线）
+    val orientationHelper = remember { OrientationSensorHelper(context) }
+    val attitude by orientationHelper.attitude.collectAsState()
+    DisposableEffect(Unit) {
+        orientationHelper.start()
+        onDispose { orientationHelper.stop() }
+    }
+
+    // 录制阶段语音备注自动识别
+    val voiceMemoHelper = remember { VoiceMemoRecognizer(context) }
+    val memoStatus by voiceMemoHelper.statusText.collectAsState()
+    val memoPartial by voiceMemoHelper.partialText.collectAsState()
+    val memoList by voiceMemoHelper.memos.collectAsState()
+    DisposableEffect(Unit) {
+        onDispose { voiceMemoHelper.stop() }
+    }
 
     LaunchedEffect(isRecording) {
         if (isRecording) {
@@ -1300,11 +1405,74 @@ private fun VideoRecorderDialog(
                     } else {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("需要相机权限以录制视频", color = TextSecondary, fontSize = 13.sp)
-                            Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) {
+                            Button(onClick = { cameraPermLauncher.launch(Manifest.permission.CAMERA) }) {
                                 Text("授予相机权限")
                             }
                         }
                     }
+
+                    // 十字参考线 + 调平指示（录制前与录制中常显）
+                    if (hasCameraPerm) {
+                        val levelColor = if (attitude.isLevel) AccentCyan else WarnAmber
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            // 中心点 + 圆环
+                            drawCircle(color = levelColor, radius = 4f, center = Offset(cx, cy), style = Stroke(width = 3f))
+                            drawCircle(color = levelColor, radius = 16f, center = Offset(cx, cy), style = Stroke(width = 2.5f))
+                            // 中心十字（与圆环留间隙）
+                            drawLine(levelColor, Offset(cx - 40f, cy), Offset(cx - 24f, cy), strokeWidth = 2.5f)
+                            drawLine(levelColor, Offset(cx + 24f, cy), Offset(cx + 40f, cy), strokeWidth = 2.5f)
+                            drawLine(levelColor, Offset(cx, cy - 40f), Offset(cx, cy - 24f), strokeWidth = 2.5f)
+                            drawLine(levelColor, Offset(cx, cy + 24f), Offset(cx, cy + 40f), strokeWidth = 2.5f)
+                            // 水平气泡线：随 roll 倾角左右偏移（±15° 满偏）
+                            val rollOffset = (attitude.rollDeg / 15f).coerceIn(-1f, 1f) * 56f
+                            val bubbleY = cy + 64f
+                            drawLine(
+                                levelColor,
+                                Offset(cx - 56f + rollOffset, bubbleY),
+                                Offset(cx + 56f + rollOffset, bubbleY),
+                                strokeWidth = 3f
+                            )
+                            drawLine(Color.White.copy(alpha = 0.4f), Offset(cx - 56f, bubbleY), Offset(cx + 56f, bubbleY), strokeWidth = 1f)
+                            // 四角取景框
+                            val inset = 18f
+                            val len = 26f
+                            val corners = listOf(
+                                Offset(inset, inset) to Offset(inset + len, inset),
+                                Offset(inset, inset) to Offset(inset, inset + len),
+                                Offset(size.width - inset, inset) to Offset(size.width - inset - len, inset),
+                                Offset(size.width - inset, inset) to Offset(size.width - inset, inset + len),
+                                Offset(inset, size.height - inset) to Offset(inset + len, size.height - inset),
+                                Offset(inset, size.height - inset) to Offset(inset, size.height - inset - len),
+                                Offset(size.width - inset, size.height - inset) to Offset(size.width - inset - len, size.height - inset),
+                                Offset(size.width - inset, size.height - inset) to Offset(size.width - inset, size.height - inset - len)
+                            )
+                            corners.forEach { (a, b) -> drawLine(Color.White.copy(alpha = 0.5f), a, b, strokeWidth = 2f) }
+                        }
+                        // 姿态读数
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                        ) {
+                            Text(
+                                text = if (attitude.available) {
+                                    val rollTxt = "%.1f".format(attitude.rollDeg)
+                                    val pitchTxt = "%.1f".format(attitude.pitchDeg)
+                                    (if (attitude.isLevel) "✓ 已调平 " else "未调平 ") +
+                                        "水平 ${if (rollTxt.startsWith("-")) "" else "±"}${rollTxt}° · 俯仰 ${pitchTxt}°"
+                                } else {
+                                    "姿态传感器不可用"
+                                },
+                                color = if (attitude.isLevel) AccentCyan else WarnAmber,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
                     if (isRecording) {
                         Surface(
                             color = DangerRed,
@@ -1321,7 +1489,87 @@ private fun VideoRecorderDialog(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
+                        // 语音备注实时反馈
+                        if (voiceMemoEnabled && hasMicPerm) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                if (memoPartial.isNotBlank()) {
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "🎤 $memoPartial",
+                                            color = AccentCyan,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (memoList.isNotEmpty()) {
+                                    Text(
+                                        text = "已记 ${memoList.size} 条语音备注",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
+
+                // 录制前调平提示
+                if (!isRecording && hasCameraPerm && attitude.available) {
+                    Text(
+                        text = if (attitude.isLevel) {
+                            "✓ 采集端已水平（十字参考线中心对准目标即可开始录制）"
+                        } else {
+                            "⚠ 录制前请先调平支架：水平倾角 ${"%.1f".format(attitude.rollDeg)}°（目标 ≤3°）、俯仰 ${"%.1f".format(attitude.pitchDeg)}°（目标 ≤12°）"
+                        },
+                        color = if (attitude.isLevel) AccentCyan else WarnAmber,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "🎤 语音备注自动识别",
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Switch(
+                        checked = voiceMemoEnabled && hasMicPerm,
+                        onCheckedChange = { wantOn ->
+                            if (wantOn && !hasMicPerm) {
+                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                voiceMemoEnabled = wantOn
+                            }
+                        },
+                        enabled = !isRecording
+                    )
+                    Text(
+                        text = when {
+                            !hasMicPerm -> "未授权麦克风"
+                            !voiceMemoEnabled -> "已关闭"
+                            else -> "开启中（口述「进小区东门 / 前方左转」等）"
+                        },
+                        color = TextSecondary,
+                        fontSize = 10.sp
+                    )
+                }
+                if (isRecording && voiceMemoEnabled && hasMicPerm) {
+                    Text(
+                        text = "语音监听状态：$memoStatus（备注将自动成为回放书签）",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
                 }
 
                 if (isRecording) {
@@ -1375,16 +1623,20 @@ private fun VideoRecorderDialog(
                                 recordedMarks = emptyList()
                                 recordStartMs = System.currentTimeMillis()
                                 isRecording = true
+                                if (voiceMemoEnabled && hasMicPerm) {
+                                    voiceMemoHelper.start(recordStartMs)
+                                }
                                 activeRecording = vc.output
                                     .prepareRecording(context, opts)
                                     .start(ContextCompat.getMainExecutor(context)) { ev ->
                                         if (ev is VideoRecordEvent.Finalize) {
                                             isRecording = false
+                                            voiceMemoHelper.stop()
                                             if (ev.hasError()) {
                                                 AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${ev.error}")
                                                 Toast.makeText(context, "录制失败: ${ev.error}", Toast.LENGTH_SHORT).show()
                                             } else {
-                                                onRecorded(outputFile, recordedMarks)
+                                                onRecorded(outputFile, recordedMarks, voiceMemoHelper.memos.value)
                                             }
                                         }
                                     }

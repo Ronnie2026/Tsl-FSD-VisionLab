@@ -28,6 +28,39 @@ enum class CommandType(
     }
 }
 
+/**
+ * 录制阶段口述语音备注（自动识别）：记录视频时间点 + 备注文本 + 建议转向指令，
+ * 回放标定时作为语音书签一键跳转，长视频无需逐帧回看。
+ */
+data class VoiceMemoEntry(
+    val videoSeconds: Double,
+    val text: String,
+    val suggestedCommand: String = CommandType.NONE.wireName
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("video_seconds", videoSeconds)
+        put("text", text)
+        put("suggested_command", suggestedCommand)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): VoiceMemoEntry = VoiceMemoEntry(
+            videoSeconds = obj.optDouble("video_seconds", 0.0),
+            text = obj.optString("text"),
+            suggestedCommand = obj.optString("suggested_command", CommandType.NONE.wireName)
+        )
+
+        fun toJsonArray(memos: List<VoiceMemoEntry>): JSONArray = JSONArray().apply {
+            memos.forEach { put(it.toJsonObject()) }
+        }
+
+        fun parseArray(jsonText: String): List<VoiceMemoEntry> = runCatching {
+            val arr = JSONArray(jsonText)
+            (0 until arr.length()).map { fromJson(arr.getJSONObject(it)) }
+        }.getOrDefault(emptyList())
+    }
+}
+
 enum class GeoState(val wireName: String, val labelZh: String) {
     OUT_OF_FENCE("OUT_OF_FENCE", "围栏外"),
     IN_FENCE("IN_FENCE", "已进入围栏"),

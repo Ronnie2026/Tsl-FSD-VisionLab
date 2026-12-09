@@ -196,7 +196,8 @@ object FrameSemanticAnalyzer {
         approach: String,
         lighting: String,
         purposeNote: String,
-        records: List<SemanticKeyframeRecord>
+        records: List<SemanticKeyframeRecord>,
+        voiceMemos: List<com.tsl.fsd.visionlab.model.VoiceMemoEntry> = emptyList()
     ): String {
         val kfArr = JSONArray()
         records.forEach { rec ->
@@ -245,6 +246,10 @@ object FrameSemanticAnalyzer {
             put("purpose_note", purposeNote)
             put("keyframe_count", records.size)
             put("keyframes", kfArr)
+            if (voiceMemos.isNotEmpty()) {
+                put("voice_memo_count", voiceMemos.size)
+                put("voice_memos", com.tsl.fsd.visionlab.model.VoiceMemoEntry.toJsonArray(voiceMemos))
+            }
         }
         return root.toString(2)
     }

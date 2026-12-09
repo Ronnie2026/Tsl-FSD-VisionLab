@@ -17,6 +17,7 @@ import com.tsl.fsd.visionlab.model.GeoFence
 import com.tsl.fsd.visionlab.model.IndoorBeaconFence
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -391,7 +392,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         lighting: String = "白天",
         lens: LensType = LensType.LENS_1X,
         onnxEngine: OnnxVisualEngine? = null,
-        enableSemanticExport: Boolean = true
+        enableSemanticExport: Boolean = true,
+        voiceMemos: List<VoiceMemoEntry> = emptyList()
     ): Result<OrbRoutePack> = runCatching {
         val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
         require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
@@ -498,7 +500,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
 
         require(keyframes.isNotEmpty()) { "未能从视频抽取有效 ORB 特征点，请确认视频可读且画面纹理清晰" }
 
-        val semanticFilePath = if (enableSemanticExport && semanticRecords.isNotEmpty()) {
+        val semanticFilePath = if (enableSemanticExport && (semanticRecords.isNotEmpty() || voiceMemos.isNotEmpty())) {
             val semanticDir = File(routesDir, "semantic").apply { mkdirs() }
             val semanticFile = File(semanticDir, "${packId}_semantic_det.json")
             val semanticJson = FrameSemanticAnalyzer.buildSemanticDatasetJson(
@@ -508,7 +510,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 approach = safeApproach,
                 lighting = safeLighting,
                 purposeNote = sorted.firstOrNull()?.landmarkNote.orEmpty(),
-                records = semanticRecords
+                records = semanticRecords,
+                voiceMemos = voiceMemos
             )
             writeTextAtomic(semanticFile, semanticJson)
             semanticFile.absolutePath
