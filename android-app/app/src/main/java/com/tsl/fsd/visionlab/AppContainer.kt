@@ -133,6 +133,7 @@ class AppContainer(context: Context) {
     val lastEsp32Hex = dispatcher.lastEsp32Hex
     val wsState = dispatcher.wsState
 
+    private val voiceLock = Any()
     private var lastGeoStateForVoice: GeoState = GeoState.OUT_OF_FENCE
     private var lastVisualLockedRouteKey: String? = null
     private var lastActivationVoiceAtMs: Long = 0L
@@ -197,6 +198,26 @@ class AppContainer(context: Context) {
         _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
         AppLogManager.i("AppContainer", "场景 $sceneId 关联数据集: ${datasetIds.size} 个")
+    }
+
+    fun updateSceneGeoFenceToCurrentGps(sceneId: String, radiusMeters: Double = 150.0): Boolean {
+        val gps = gpsSnapshot.value
+        if (!gps.isFresh()) {
+            return false
+        }
+        val fence = GeoFence(gps.lat, gps.lon, radiusMeters)
+        routePackStore.updateSceneGeoFence(sceneId, fence)
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "更新场景 $sceneId GPS围栏: ${gps.lat}, ${gps.lon} (R=${radiusMeters}m)")
+        return true
+    }
+
+    fun clearSceneGeoFence(sceneId: String) {
+        routePackStore.updateSceneGeoFence(sceneId, null)
+        _scenes.value = routePackStore.loadAllScenes()
+        stateMachine.resetSession()
+        AppLogManager.i("AppContainer", "清除场景 $sceneId GPS围栏")
     }
 
     fun deleteScene(sceneId: String) {
@@ -270,15 +291,16 @@ class AppContainer(context: Context) {
         approach: String = "南向北",
         lighting: String = "白天",
         allowGarageInherit: Boolean = false,
+        attachSceneIds: List<String> = emptyList(),
         onComplete: (Result<OrbRoutePack>) -> Unit
     ) {
         ioScope.launch {
             val gps = gpsSnapshot.value
             val existing = existingPackId?.let { id -> _orbRoutePacks.value.firstOrNull { it.packId == id } }
-            val fence = existing?.fence ?: if (gps.valid) {
+            val fence = existing?.fence ?: if (gps.isFresh()) {
                 GeoFence(gps.lat, gps.lon, 150.0)
             } else {
-                GeoFence(31.2304, 121.4737, 150.0)
+                GeoFence(0.0, 0.0, 0.0)
             }
             val result = routePackStore.saveDatasetFromVideo(
                 context = appContext,
@@ -295,6 +317,15 @@ class AppContainer(context: Context) {
                 lens = _selectedLens.value
             )
             result.onSuccess { pack ->
+                if (attachSceneIds.isNotEmpty()) {
+                    val allScenes = routePackStore.loadAllScenes()
+                    attachSceneIds.forEach { targetSceneId ->
+                        val sc = allScenes.firstOrNull { it.sceneId == targetSceneId }
+                        if (sc != null && pack.packId !in sc.datasetIds) {
+                            routePackStore.setSceneDatasets(targetSceneId, sc.datasetIds + pack.packId)
+                        }
+                    }
+                }
                 _orbReady.value = orbEngine.isReady
                 _orbRoutePacks.value = routePackStore.loadAllPacks()
                 _scenes.value = routePackStore.loadAllScenes()
@@ -453,19 +484,28 @@ class AppContainer(context: Context) {
         val allPacksById = _orbRoutePacks.value.associateBy { it.packId }
         val groups = _beaconGroups.value
         val activeScenes = _scenes.value.filter { it.enabled }
+        val gpsEffectiveValid = gps.isFresh(now)
 
         data class ActiveCandidate(
             val scene: SceneRecord,
             val pack: OrbRoutePack,
-            val indoorFence: IndoorBeaconFence
-        )
+            val indoorFence: IndoorBeaconFence,
+            val effectiveGeoFence: GeoFence
+        ) {
+            val logicalKey: String get() = "${scene.sceneId}::${pack.approach.trim()}"
+        }
 
         val sceneBoundCandidates = activeScenes.flatMap { scene ->
-            val effectiveFence = RoutePackStore.resolveEffectiveIndoorFence(scene, groups)
+            val effectiveIndoor = RoutePackStore.resolveEffectiveIndoorFence(scene, groups)
             scene.datasetIds.mapNotNull { dsId ->
                 val pack = allPacksById[dsId]
                 if (pack != null && pack.enabled && pack.lens == lens) {
-                    ActiveCandidate(scene, pack, effectiveFence)
+                    val effectiveGeo = when {
+                        scene.geoFence != null && scene.geoFence.radiusMeters > 0.0 -> scene.geoFence
+                        pack.fence.radiusMeters > 0.0 -> pack.fence
+                        else -> GeoFence(0.0, 0.0, 0.0)
+                    }
+                    ActiveCandidate(scene, pack, effectiveIndoor, effectiveGeo)
                 } else {
                     null
                 }
@@ -485,23 +525,24 @@ class AppContainer(context: Context) {
             val candidateList = when {
                 _indoorVisualTestMode.value -> sceneBoundCandidates
                 else -> sceneBoundCandidates.filter { item ->
-                    val inGps = gps.valid && VisionStateMachine.haversineDistanceMeters(
-                        gps.lat,
-                        gps.lon,
-                        item.pack.fence.centerLat,
-                        item.pack.fence.centerLon
-                    ) <= item.pack.fence.radiusMeters
+                    val inGps = gpsEffectiveValid && item.effectiveGeoFence.radiusMeters > 0.0 &&
+                        VisionStateMachine.haversineDistanceMeters(
+                            gps.lat,
+                            gps.lon,
+                            item.effectiveGeoFence.centerLat,
+                            item.effectiveGeoFence.centerLon
+                        ) <= item.effectiveGeoFence.radiusMeters
                     val key = "${item.scene.sceneId}::${item.pack.packId}"
                     val inBeacon = beaconScores[key]?.matched == true
-                    inGps || inBeacon || (!gps.valid && item.pack.allowGarageInherit)
+                    inGps || inBeacon || (!gpsEffectiveValid && item.pack.allowGarageInherit)
                 }
             }
 
             if (candidateList.isEmpty()) {
                 val out = DecisionOutput(
                     command = CommandType.NONE,
-                    geoState = if (gps.valid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
-                    suppressReason = if (gps.valid) "out_of_fence" else "gps_lost_unverified"
+                    geoState = if (gpsEffectiveValid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
+                    suppressReason = if (gpsEffectiveValid) "out_of_fence" else "gps_lost_unverified"
                 )
                 updateDecisionAndNotifyActivation(out, now)
                 _lastOrbStats.value = "OpenCV ORB | 围栏与关联信标分组均未命中，等待接近场景"
@@ -517,7 +558,7 @@ class AppContainer(context: Context) {
                     MultiPackMatchInput(
                         packId = "${it.scene.sceneId}::${it.pack.packId}",
                         templates = it.pack.keyframes,
-                        logicalRouteKey = "${it.scene.name} · ${it.pack.displayName}"
+                        logicalRouteKey = it.logicalKey
                     )
                 }
             )
@@ -528,18 +569,28 @@ class AppContainer(context: Context) {
                     "OpenCV ORB | KP:${multi.keypointCount} | 多场景候选冲突静默 ($bestInliers vs ${multi.secondBestInliers}) | ${"%.1f".format(multi.latencyMs)}ms"
                 _decision.value = DecisionOutput(
                     command = CommandType.NONE,
-                    geoState = if (gps.valid) GeoState.IN_FENCE else if (bestScoreHit != null) GeoState.INDOOR_BEACON_FENCE else GeoState.GPS_LOST_UNVERIFIED,
+                    geoState = if (gpsEffectiveValid) GeoState.IN_FENCE else if (bestScoreHit != null) GeoState.INDOOR_BEACON_FENCE else GeoState.GPS_LOST_UNVERIFIED,
                     suppressReason = "ambiguous_conflict",
                     latencyMs = multi.latencyMs
                 )
                 return
             }
 
-            val matchedItem = candidateList.firstOrNull {
-                "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
-            } ?: candidateList.first()
-            val matchedPack = matchedItem.pack
             val match = multi.bestMatch
+            val activeKey = stateMachine.currentActiveRouteId()
+            val matchedItem = if (match?.bestLandmarkId != null) {
+                candidateList.firstOrNull {
+                    "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
+                } ?: candidateList.first()
+            } else {
+                // 单帧未命中时，优先沿用状态机当前活跃路线，避免切走 routeId 打断地库续接与时序窗口
+                candidateList.firstOrNull { it.logicalKey == activeKey }
+                    ?: candidateList.firstOrNull {
+                        "${it.scene.sceneId}::${it.pack.packId}" == multi.bestPackId
+                    }
+                    ?: candidateList.first()
+            }
+            val matchedPack = matchedItem.pack
             _lastMatchedPackLabel.value = if (match?.bestLandmarkId != null) {
                 "${matchedItem.scene.name} · ${matchedPack.displayName}"
             } else {
@@ -559,16 +610,16 @@ class AppContainer(context: Context) {
                     timestampMs = now,
                     lens = lens,
                     lensVerified = true,
-                    gpsValid = gps.valid,
+                    gpsValid = gpsEffectiveValid,
                     lat = gps.lat,
                     lon = gps.lon,
                     bypassGeoFenceForIndoorTest = _indoorVisualTestMode.value,
                     indoorBeaconMatched = beaconScores[matchedKey]?.matched == true,
-                    routeId = matchedItem.scene.name,
+                    routeId = matchedItem.logicalKey,
                     routeVersion = matchedPack.routeVersion,
                     approach = "${matchedPack.approach}(${matchedPack.lighting})",
                     allowGarageInherit = matchedPack.allowGarageInherit,
-                    fence = matchedPack.fence,
+                    fence = matchedItem.effectiveGeoFence,
                     matchedLandmarkId = match?.bestLandmarkId,
                     matchedSequenceIndex = match?.bestSequenceIndex ?: -1,
                     confidence = match?.confidence ?: 0.0,
@@ -607,7 +658,7 @@ class AppContainer(context: Context) {
                 signature = sig,
                 lens = lens,
                 lensVerified = lens == LensType.LENS_1X,
-                gpsValid = gps.valid,
+                gpsValid = gpsEffectiveValid,
                 lat = gps.lat,
                 lon = gps.lon,
                 gpsAccuracyM = gps.accuracyM,
@@ -624,60 +675,64 @@ class AppContainer(context: Context) {
     }
 
     private fun updateDecisionAndNotifyActivation(newOut: DecisionOutput, nowMs: Long) {
-        val prevGeo = lastGeoStateForVoice
-        lastGeoStateForVoice = newOut.geoState
-        _decision.value = newOut
-
         val cfg = gatewayConfig.value
-        val routeKey = if (newOut.landmarkId != null) "${newOut.routeId}:${newOut.approach}" else null
-        val canSpeakNow = (nowMs - lastActivationVoiceAtMs) >= 6_000L
+        var noticeToSpeak: Pair<String, String>? = null
+        synchronized(voiceLock) {
+            val prevGeo = lastGeoStateForVoice
+            lastGeoStateForVoice = newOut.geoState
+            _decision.value = newOut
 
-        // 若本帧直接触发转向播报（LEFT/RIGHT/STRAIGHT），优先播报转向本身，不打断语音
-        if (newOut.command != CommandType.NONE) {
-            if (routeKey != null) lastVisualLockedRouteKey = routeKey
-            return
-        }
+            val routeKey = if (newOut.landmarkId != null) "${newOut.routeId}:${newOut.approach}" else null
+            val canSpeakNow = (nowMs - lastActivationVoiceAtMs) >= 6_000L
 
-        if (!canSpeakNow) {
-            if (routeKey != null) lastVisualLockedRouteKey = routeKey
-            return
-        }
+            // 若本帧直接触发转向播报（LEFT/RIGHT/STRAIGHT），优先播报转向本身，不打断语音
+            if (newOut.command != CommandType.NONE) {
+                if (routeKey != null) lastVisualLockedRouteKey = routeKey
+                return
+            }
 
-        when {
-            prevGeo != GeoState.IN_FENCE &&
-                newOut.geoState == GeoState.IN_FENCE &&
-                !_indoorVisualTestMode.value -> {
-                AppLogManager.i("AppContainer", "激活切换: GPS_FENCE -> ${newOut.routeId}")
-                if (cfg.gpsFenceActivationVoiceEnabled) {
-                    lastActivationVoiceAtMs = nowMs
-                    dispatcher.speakActivationNotice("GPS_FENCE", "已进入视觉导航区域，开始识别")
-                }
+            if (!canSpeakNow) {
+                if (routeKey != null) lastVisualLockedRouteKey = routeKey
+                return
             }
-            prevGeo != GeoState.GARAGE_INHERITED &&
-                newOut.geoState == GeoState.GARAGE_INHERITED -> {
-                AppLogManager.i("AppContainer", "激活切换: GARAGE_INHERIT -> ${newOut.routeId}")
-                if (cfg.garageInheritActivationVoiceEnabled) {
-                    lastActivationVoiceAtMs = nowMs
-                    dispatcher.speakActivationNotice("GARAGE_INHERIT", "已进入地库，切换视觉续接")
+
+            when {
+                prevGeo != GeoState.IN_FENCE &&
+                    newOut.geoState == GeoState.IN_FENCE &&
+                    !_indoorVisualTestMode.value -> {
+                    AppLogManager.i("AppContainer", "激活切换: GPS_FENCE -> ${newOut.routeId}")
+                    if (cfg.gpsFenceActivationVoiceEnabled) {
+                        lastActivationVoiceAtMs = nowMs
+                        noticeToSpeak = "GPS_FENCE" to "已进入视觉导航区域，开始识别"
+                    }
                 }
-            }
-            prevGeo != GeoState.INDOOR_BEACON_FENCE &&
-                newOut.geoState == GeoState.INDOOR_BEACON_FENCE -> {
-                AppLogManager.i("AppContainer", "激活切换: INDOOR_BEACON -> ${newOut.routeId}")
-                if (cfg.indoorBeaconActivationVoiceEnabled) {
-                    lastActivationVoiceAtMs = nowMs
-                    dispatcher.speakActivationNotice("INDOOR_BEACON", "已通过室内信标激活视觉导航")
+                prevGeo != GeoState.GARAGE_INHERITED &&
+                    newOut.geoState == GeoState.GARAGE_INHERITED -> {
+                    AppLogManager.i("AppContainer", "激活切换: GARAGE_INHERIT -> ${newOut.routeId}")
+                    if (cfg.garageInheritActivationVoiceEnabled) {
+                        lastActivationVoiceAtMs = nowMs
+                        noticeToSpeak = "GARAGE_INHERIT" to "已进入地库，切换视觉续接"
+                    }
                 }
-            }
-            routeKey != null && routeKey != lastVisualLockedRouteKey -> {
-                lastVisualLockedRouteKey = routeKey
-                AppLogManager.i("AppContainer", "视觉锁定场景: ${newOut.routeId} (${newOut.approach})")
-                if (cfg.visualActivationVoiceEnabled) {
-                    lastActivationVoiceAtMs = nowMs
-                    dispatcher.speakActivationNotice("VISUAL_LOCK", "已视觉锁定场景，${newOut.approach}")
+                prevGeo != GeoState.INDOOR_BEACON_FENCE &&
+                    newOut.geoState == GeoState.INDOOR_BEACON_FENCE -> {
+                    AppLogManager.i("AppContainer", "激活切换: INDOOR_BEACON -> ${newOut.routeId}")
+                    if (cfg.indoorBeaconActivationVoiceEnabled) {
+                        lastActivationVoiceAtMs = nowMs
+                        noticeToSpeak = "INDOOR_BEACON" to "已通过室内信标激活视觉导航"
+                    }
+                }
+                routeKey != null && routeKey != lastVisualLockedRouteKey -> {
+                    lastVisualLockedRouteKey = routeKey
+                    AppLogManager.i("AppContainer", "视觉锁定场景: ${newOut.routeId} (${newOut.approach})")
+                    if (cfg.visualActivationVoiceEnabled) {
+                        lastActivationVoiceAtMs = nowMs
+                        noticeToSpeak = "VISUAL_LOCK" to "已视觉锁定场景，${newOut.approach}"
+                    }
                 }
             }
         }
+        noticeToSpeak?.let { (cat, msg) -> dispatcher.speakActivationNotice(cat, msg) }
     }
 
     fun selectSimScenario(scenario: SimScenario) {

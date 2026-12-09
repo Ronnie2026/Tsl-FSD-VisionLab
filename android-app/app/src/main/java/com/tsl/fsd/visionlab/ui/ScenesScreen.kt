@@ -1,5 +1,6 @@
 package com.tsl.fsd.visionlab.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -41,10 +43,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.engine.VisionStateMachine
 import com.tsl.fsd.visionlab.recorder.BeaconGroup
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.SceneRecord
@@ -60,9 +64,11 @@ import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScenesScreen(container: AppContainer) {
+    val context = LocalContext.current
     val scenes by container.scenes.collectAsState()
     val beaconGroups by container.beaconGroups.collectAsState()
     val datasets by container.orbRoutePacks.collectAsState()
+    val gps by container.gpsSnapshot.collectAsState()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var deleteConfirmScene by remember { mutableStateOf<SceneRecord?>(null) }
@@ -141,6 +147,60 @@ fun ScenesScreen(container: AppContainer) {
                         )
                         IconButton(onClick = { deleteConfirmScene = scene }) {
                             Icon(Icons.Default.Delete, contentDescription = "删除场景", tint = DangerRed)
+                        }
+                    }
+
+                    // GPS 电子围栏状态行
+                    val geoFence = scene.geoFence
+                    val gpsDistanceText = if (geoFence != null && gps.isFresh()) {
+                        val d = VisionStateMachine.haversineDistanceMeters(
+                            gps.lat, gps.lon, geoFence.centerLat, geoFence.centerLon
+                        )
+                        " · 距当前 %.0fm".format(d)
+                    } else {
+                        ""
+                    }
+                    Surface(
+                        color = CardElevated,
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, BorderLine),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = AccentCyan)
+                                Text(
+                                    text = if (geoFence != null) {
+                                        "GPS 围栏 R=${geoFence.radiusMeters.toInt()}m$gpsDistanceText"
+                                    } else {
+                                        "未设场景 GPS 围栏（使用数据集默认或信标）"
+                                    },
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            TextButton(onClick = {
+                                if (container.updateSceneGeoFenceToCurrentGps(scene.sceneId)) {
+                                    Toast.makeText(context, "已绑定当前 GPS 为「${scene.name}」围栏中心", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "当前无有效新鲜 GPS 信号，请在室外定位后重试", Toast.LENGTH_SHORT).show()
+                                }
+                            }) {
+                                Text("设为当前位置", fontSize = 11.sp)
+                            }
+                            if (geoFence != null) {
+                                TextButton(onClick = { container.clearSceneGeoFence(scene.sceneId) }) {
+                                    Text("清除", fontSize = 11.sp, color = DangerRed)
+                                }
+                            }
                         }
                     }
 

@@ -107,7 +107,7 @@ private fun VisionLabApp(container: AppContainer) {
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             when (currentTab) {
-                0 -> DriveScreen(container)
+                0 -> DriveScreen(container = container, onNavigateToScenes = { currentTab = 1 })
                 1 -> ScenesScreen(container)
                 2 -> DatasetsScreen(container)
                 else -> GatewayScreen(container)

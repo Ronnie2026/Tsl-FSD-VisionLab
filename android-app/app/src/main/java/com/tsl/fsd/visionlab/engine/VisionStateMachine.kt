@@ -212,17 +212,24 @@ class VisionStateMachine(
     private var routes: List<RouteDefinition> = routes
     private var state = ActiveState()
 
+    @Synchronized
     fun setRoutes(newRoutes: List<RouteDefinition>) {
         routes = newRoutes
         resetSession()
     }
 
+    @Synchronized
     fun getRoutes(): List<RouteDefinition> = routes
 
+    @Synchronized
+    fun currentActiveRouteId(): String = state.routeId
+
+    @Synchronized
     fun resetSession() {
         state = ActiveState()
     }
 
+    @Synchronized
     fun processFrame(frame: FrameInput): DecisionOutput {
         // 1. TC-06: 镜头样本未验证一律静默
         if (!frame.lensVerified) {
@@ -342,6 +349,7 @@ class VisionStateMachine(
     /**
      * 供 OpenCV ORB / XFeat 等真实视觉匹配引擎调用的状态机判定入口。
      */
+    @Synchronized
     fun processVisualMatch(input: VisualMatchInput): DecisionOutput {
         if (!input.lensVerified) {
             return DecisionOutput(

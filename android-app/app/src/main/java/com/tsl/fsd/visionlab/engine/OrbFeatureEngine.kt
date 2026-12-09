@@ -213,13 +213,14 @@ class OrbFeatureEngine {
 
         val queryGray = Mat(outH, outW, CvType.CV_8UC1)
         val queryEnhanced = Mat()
+        val emptyMask = Mat()
         val queryKp = MatOfKeyPoint()
         val queryDesc = Mat()
         return try {
             queryGray.put(0, 0, grayBytes)
             applyClahe(queryGray, queryEnhanced)
             val orb = ORB.create(MAX_FEATURES)
-            orb.detectAndCompute(queryEnhanced, Mat(), queryKp, queryDesc)
+            orb.detectAndCompute(queryEnhanced, emptyMask, queryKp, queryDesc)
 
             val qKpArr = queryKp.toArray()
             if (qKpArr.isEmpty() || queryDesc.empty()) {
@@ -284,6 +285,7 @@ class OrbFeatureEngine {
         } finally {
             queryGray.release()
             queryEnhanced.release()
+            emptyMask.release()
             queryKp.release()
             queryDesc.release()
         }

@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 class CommandDispatcher(context: Context) {
     private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val seqCounter = AtomicLong(1000L)
 
@@ -39,7 +40,7 @@ class CommandDispatcher(context: Context) {
         .readTimeout(800, TimeUnit.MILLISECONDS)
         .build()
 
-    private val _config = MutableStateFlow(GatewayConfig())
+    private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<GatewayConfig> = _config.asStateFlow()
 
     private val _logs = MutableStateFlow<List<DispatchLogEntry>>(emptyList())
@@ -65,7 +66,48 @@ class CommandDispatcher(context: Context) {
     }
 
     fun updateConfig(transform: (GatewayConfig) -> GatewayConfig) {
-        _config.value = transform(_config.value)
+        val next = transform(_config.value)
+        _config.value = next
+        saveConfig(next)
+    }
+
+    private fun loadConfig(): GatewayConfig {
+        val defaults = GatewayConfig()
+        return GatewayConfig(
+            externalDispatchEnabled = prefs.getBoolean("external_dispatch", defaults.externalDispatchEnabled),
+            dryRun = prefs.getBoolean("dry_run", defaults.dryRun),
+            ttsEnabled = prefs.getBoolean("tts_enabled", defaults.ttsEnabled),
+            gpsFenceActivationVoiceEnabled = prefs.getBoolean("voice_gps", defaults.gpsFenceActivationVoiceEnabled),
+            garageInheritActivationVoiceEnabled = prefs.getBoolean("voice_garage", defaults.garageInheritActivationVoiceEnabled),
+            visualActivationVoiceEnabled = prefs.getBoolean("voice_visual", defaults.visualActivationVoiceEnabled),
+            indoorBeaconActivationVoiceEnabled = prefs.getBoolean("voice_beacon", defaults.indoorBeaconActivationVoiceEnabled),
+            webhookEnabled = prefs.getBoolean("webhook_enabled", defaults.webhookEnabled),
+            webhookUrl = prefs.getString("webhook_url", defaults.webhookUrl) ?: defaults.webhookUrl,
+            webSocketEnabled = prefs.getBoolean("ws_enabled", defaults.webSocketEnabled),
+            webSocketUrl = prefs.getString("ws_url", defaults.webSocketUrl) ?: defaults.webSocketUrl,
+            esp32PreviewEnabled = prefs.getBoolean("esp32_preview", defaults.esp32PreviewEnabled)
+        )
+    }
+
+    private fun saveConfig(cfg: GatewayConfig) {
+        prefs.edit()
+            .putBoolean("external_dispatch", cfg.externalDispatchEnabled)
+            .putBoolean("dry_run", cfg.dryRun)
+            .putBoolean("tts_enabled", cfg.ttsEnabled)
+            .putBoolean("voice_gps", cfg.gpsFenceActivationVoiceEnabled)
+            .putBoolean("voice_garage", cfg.garageInheritActivationVoiceEnabled)
+            .putBoolean("voice_visual", cfg.visualActivationVoiceEnabled)
+            .putBoolean("voice_beacon", cfg.indoorBeaconActivationVoiceEnabled)
+            .putBoolean("webhook_enabled", cfg.webhookEnabled)
+            .putString("webhook_url", cfg.webhookUrl)
+            .putBoolean("ws_enabled", cfg.webSocketEnabled)
+            .putString("ws_url", cfg.webSocketUrl)
+            .putBoolean("esp32_preview", cfg.esp32PreviewEnabled)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "tsl_fsd_gateway_cfg"
     }
 
     fun connectWebSocket() {

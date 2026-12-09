@@ -40,6 +40,7 @@ data class SceneRecord(
     val beaconGroupIds: List<String> = emptyList(),
     val datasetIds: List<String> = emptyList(),
     val indoorFence: IndoorBeaconFence = IndoorBeaconFence(),
+    val geoFence: GeoFence? = null,
     val createdAtMs: Long = 0L
 )
 
@@ -80,8 +81,22 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         if (!routesDir.exists()) routesDir.mkdirs()
     }
 
+    private val ioLock = Any()
     private val scenesFile = File(routesDir, "scenes.json")
     private val beaconGroupsFile = File(routesDir, "beacon_groups.json")
+
+    private fun writeTextAtomic(target: File, text: String) {
+        synchronized(ioLock) {
+            val parent = target.parentFile
+            if (parent != null && !parent.exists()) parent.mkdirs()
+            val tmpFile = File(parent ?: routesDir, "${target.name}.tmp")
+            tmpFile.writeText(text, Charsets.UTF_8)
+            if (!tmpFile.renameTo(target)) {
+                target.writeText(text, Charsets.UTF_8)
+                runCatching { tmpFile.delete() }
+            }
+        }
+    }
 
     // -------------------- 信标分组管理 --------------------
 
@@ -135,7 +150,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 put("created_at_ms", g.createdAtMs)
             })
         }
-        beaconGroupsFile.writeText(arr.toString(2))
+        writeTextAtomic(beaconGroupsFile, arr.toString(2))
     }
 
     fun createBeaconGroup(name: String): BeaconGroup {
@@ -212,6 +227,16 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                     val name = o.optString("name", id)
                     val enabled = o.optBoolean("enabled", true)
                     val fence = parseIndoorFenceObj(o.optJSONObject("indoor_fence"))
+                    val geoObj = o.optJSONObject("geo_fence")
+                    val geoFence = if (geoObj != null) {
+                        GeoFence(
+                            centerLat = geoObj.optDouble("center_lat", 0.0),
+                            centerLon = geoObj.optDouble("center_lon", 0.0),
+                            radiusMeters = geoObj.optDouble("radius_meters", 150.0)
+                        )
+                    } else {
+                        null
+                    }
                     val groupIds = jsonArrayToStringList(o.optJSONArray("beacon_group_ids"))
                     val datasetIds = if (o.has("dataset_ids")) {
                         jsonArrayToStringList(o.optJSONArray("dataset_ids"))
@@ -226,6 +251,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         beaconGroupIds = groupIds,
                         datasetIds = datasetIds,
                         indoorFence = fence,
+                        geoFence = geoFence,
                         createdAtMs = o.optLong("created_at_ms", 0L)
                     )
                 }
@@ -262,9 +288,16 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 put("dataset_ids", JSONArray(s.datasetIds))
                 put("created_at_ms", s.createdAtMs)
                 put("indoor_fence", encodeIndoorFenceObj(s.indoorFence))
+                if (s.geoFence != null) {
+                    put("geo_fence", JSONObject().apply {
+                        put("center_lat", s.geoFence.centerLat)
+                        put("center_lon", s.geoFence.centerLon)
+                        put("radius_meters", s.geoFence.radiusMeters)
+                    })
+                }
             })
         }
-        scenesFile.writeText(arr.toString(2))
+        writeTextAtomic(scenesFile, arr.toString(2))
     }
 
     fun createOrUpdateScene(sceneId: String, name: String): SceneRecord {
@@ -301,6 +334,13 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         val cleanIds = datasetIds.distinct()
         val updated = loadAllScenes().map { s ->
             if (s.sceneId == sceneId) s.copy(datasetIds = cleanIds) else s
+        }
+        saveAllScenes(updated)
+    }
+
+    fun updateSceneGeoFence(sceneId: String, geoFence: GeoFence?) {
+        val updated = loadAllScenes().map { s ->
+            if (s.sceneId == sceneId) s.copy(geoFence = geoFence) else s
         }
         saveAllScenes(updated)
     }
@@ -530,7 +570,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         }
 
         val outFile = File(routesDir, "${pack.packId}_orb.json")
-        outFile.writeText(root.toString())
+        writeTextAtomic(outFile, root.toString())
         return outFile
     }
 
@@ -568,7 +608,21 @@ class RoutePackStore internal constructor(private val routesDir: File) {
     }
 
     fun deleteDataset(packId: String) {
+        val targetPack = loadAllPacks().firstOrNull { it.packId == packId }
         deletePack(packId)
+        val rawVideo = targetPack?.videoPath.orEmpty()
+        if (rawVideo.isNotBlank()) {
+            runCatching {
+                val path = if (rawVideo.startsWith("file://")) Uri.parse(rawVideo).path else rawVideo
+                if (!path.isNullOrBlank()) {
+                    val file = File(path)
+                    // 仅清理应用私有 datasets_videos 目录下的录像文件，绝不误删外部/相册文件
+                    if (file.exists() && file.parentFile?.name == "datasets_videos") {
+                        file.delete()
+                    }
+                }
+            }
+        }
         val updatedScenes = loadAllScenes().map { s ->
             if (packId in s.datasetIds) {
                 s.copy(datasetIds = s.datasetIds.filterNot { it == packId })

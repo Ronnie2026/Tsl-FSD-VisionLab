@@ -1,10 +1,13 @@
 package com.tsl.fsd.visionlab.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -338,9 +341,23 @@ private fun DatasetEditorView(
     var landmarkNote by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var showRecorderDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    val allScenes by container.scenes.collectAsState()
+    var attachSceneIds by remember(initialDraft) { mutableStateOf(emptySet<String>()) }
 
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    BackHandler(enabled = !saving) {
+        if (needReextract) {
+            showDiscardDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             videoUri = uri
             videoPathHint = uri.toString()
             needReextract = true
@@ -396,7 +413,12 @@ private fun DatasetEditorView(
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(context, uri)
-                    r.getFrameAtTime((sliderSec * 1_000_000f).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val timeUs = (sliderSec * 1_000_000f).toLong()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 360)
+                    } else {
+                        r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 } finally {
                     runCatching { r.release() }
                 }
@@ -490,7 +512,7 @@ private fun DatasetEditorView(
                         Text("录制视频", fontSize = 12.sp)
                     }
                     OutlinedButton(
-                        onClick = { videoPicker.launch("video/*") },
+                        onClick = { videoPicker.launch(arrayOf("video/*")) },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.VideoFile, contentDescription = null)
@@ -564,6 +586,24 @@ private fun DatasetEditorView(
                         onValueChange = { sliderSec = it },
                         valueRange = 0f..durationSec
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { sliderSec = (sliderSec - 0.5f).coerceIn(0f, durationSec) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("-0.5s 微调", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { sliderSec = (sliderSec + 0.5f).coerceIn(0f, durationSec) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("+0.5s 微调", fontSize = 11.sp)
+                        }
+                    }
 
                     OutlinedTextField(
                         value = landmarkNote,
@@ -649,6 +689,30 @@ private fun DatasetEditorView(
         }
 
         // 4. 保存操作
+        if (allScenes.isNotEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = CardDark),
+                border = BorderStroke(1.dp, BorderLine),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("保存后顺手加入场景（可选）", color = TextSecondary, fontSize = 12.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allScenes.forEach { sc ->
+                            val selected = sc.sceneId in attachSceneIds
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    attachSceneIds = if (selected) attachSceneIds - sc.sceneId else attachSceneIds + sc.sceneId
+                                },
+                                label = { Text(sc.name, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         if (initialDraft.editingPackId != null && !needReextract) {
             OutlinedButton(
                 enabled = !saving && name.trim().isNotEmpty(),
@@ -661,6 +725,13 @@ private fun DatasetEditorView(
                         allowGarageInherit = allowGarage
                     )
                     if (updated != null) {
+                        if (attachSceneIds.isNotEmpty()) {
+                            allScenes.filter { it.sceneId in attachSceneIds }.forEach { sc ->
+                                if (updated.packId !in sc.datasetIds) {
+                                    container.updateSceneDatasets(sc.sceneId, sc.datasetIds + updated.packId)
+                                }
+                            }
+                        }
                         Toast.makeText(context, "已保存数据集信息", Toast.LENGTH_SHORT).show()
                         onBack()
                     }
@@ -684,7 +755,8 @@ private fun DatasetEditorView(
                     labels = labels,
                     approach = approach,
                     lighting = lighting,
-                    allowGarageInherit = allowGarage
+                    allowGarageInherit = allowGarage,
+                    attachSceneIds = attachSceneIds.toList()
                 ) { res ->
                     saving = false
                     res.onSuccess { pack ->
@@ -709,6 +781,27 @@ private fun DatasetEditorView(
                 Text("提取 ORB 特征并保存数据集")
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("放弃当前未保存改动？") },
+            text = { Text("当前录制/标定的变更尚未保存，返回后将不会写入数据集。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onBack()
+                }) {
+                    Text("放弃并返回", color = DangerRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) {
+                    Text("继续编辑")
+                }
+            }
+        )
     }
 
     if (showRecorderDialog) {

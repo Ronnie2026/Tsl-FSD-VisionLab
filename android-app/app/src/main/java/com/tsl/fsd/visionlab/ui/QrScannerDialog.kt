@@ -73,9 +73,13 @@ fun QrScannerDialog(
 
     val executor = remember { Executors.newSingleThreadExecutor() }
     val decodedOnce = remember { AtomicBoolean(false) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
+        onDispose {
+            runCatching { cameraProviderRef?.unbindAll() }
+            executor.shutdown()
+        }
     }
 
     Dialog(
@@ -109,6 +113,7 @@ fun QrScannerDialog(
                                 future.addListener({
                                     runCatching {
                                         val provider = future.get()
+                                        cameraProviderRef = provider
                                         val preview = Preview.Builder().build().also {
                                             it.setSurfaceProvider(previewView.surfaceProvider)
                                         }

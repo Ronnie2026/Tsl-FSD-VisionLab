@@ -97,6 +97,7 @@ fun GatewayScreen(container: AppContainer) {
 
     // 信标搜索与分组状态
     var newGroupName by remember { mutableStateOf("") }
+    var beaconFilter by remember { mutableStateOf("") }
     var activeGroupId by remember(beaconGroups) {
         mutableStateOf(beaconGroups.firstOrNull()?.groupId ?: "")
     }
@@ -486,9 +487,23 @@ fun GatewayScreen(container: AppContainer) {
                 }
 
                 // 周边扫描到的信标列表
-                val scannedAll = remember(indoorScan) {
-                    (indoorScan.wifiList + indoorScan.bleList).sortedByDescending { it.rssiDbm }
+                val scannedAll = remember(indoorScan, beaconFilter) {
+                    val kw = beaconFilter.trim()
+                    (indoorScan.wifiList + indoorScan.bleList)
+                        .filter { sig ->
+                            kw.isEmpty() ||
+                                sig.name.contains(kw, ignoreCase = true) ||
+                                sig.id.contains(kw, ignoreCase = true)
+                        }
+                        .sortedByDescending { it.rssiDbm }
                 }
+                OutlinedTextField(
+                    value = beaconFilter,
+                    onValueChange = { beaconFilter = it },
+                    label = { Text("过滤信标名称或 MAC（如：B2 / C0:3B）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -514,10 +529,16 @@ fun GatewayScreen(container: AppContainer) {
                 }
 
                 if (scannedAll.isEmpty()) {
-                    Text("暂未扫到 Wi-Fi 或 BLE 信号，请点击右上角「搜索信标」并检查定位与蓝牙开关。", color = TextSecondary, fontSize = 11.sp)
+                    Text("暂未扫到匹配的 Wi-Fi 或 BLE 信号，请点击右上角「搜索信标」或清空过滤词。", color = TextSecondary, fontSize = 11.sp)
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        scannedAll.take(12).forEach { sig ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        scannedAll.take(20).forEach { sig ->
                             val cleanId = sig.id.trim().uppercase()
                             val alreadyIn = activeGroup != null && (
                                 (sig.type == BeaconType.WIFI && cleanId in activeGroup.wifiBssids) ||

@@ -20,8 +20,19 @@ data class GpsSnapshot(
     val lon: Double = 0.0,
     val accuracyM: Float = 999f,
     val provider: String = "none",
-    val updatedAtMs: Long = 0L
-)
+    val updatedAtMs: Long = 0L,
+    val locationTimeMs: Long = 0L
+) {
+    /**
+     * 判断 GPS 定位是否在有效新鲜期及精度范围内。
+     * 驶入地下车库后系统不会触发 onProviderDisabled，因此需要通过更新时间超期检测失锁。
+     */
+    fun isFresh(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = 10_000L,
+        maxAccuracyM: Float = 60f
+    ): Boolean = valid && updatedAtMs > 0L && (nowMs - updatedAtMs) <= maxAgeMs && accuracyM <= maxAccuracyM
+}
 
 class LocationTracker(context: Context) {
     private val appContext = context.applicationContext
@@ -38,7 +49,8 @@ class LocationTracker(context: Context) {
                 lon = location.longitude,
                 accuracyM = location.accuracy,
                 provider = location.provider ?: "gps",
-                updatedAtMs = System.currentTimeMillis()
+                updatedAtMs = System.currentTimeMillis(),
+                locationTimeMs = location.time
             )
         }
 
@@ -87,7 +99,8 @@ class LocationTracker(context: Context) {
             }
             val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if (last != null) {
+            val now = System.currentTimeMillis()
+            if (last != null && (now - last.time) <= 10_000L && last.accuracy <= 60f) {
                 listener.onLocationChanged(last)
             }
         }
