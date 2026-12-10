@@ -148,17 +148,18 @@ fun GatewayScreen(container: AppContainer) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+            .padding(start = 16.dp, top = 5.dp, end = 16.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. 语音与外部互通
+        Text("设置", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
+
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
             border = BorderStroke(1.dp, BorderLine),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("1. 提醒与外部互通", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("提醒与外部互通", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -381,7 +382,7 @@ fun GatewayScreen(container: AppContainer) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("2. 信标搜索与分组管理", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("信标分组", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                         Text("先建信标分组并搜索加入周边 Wi-Fi/BLE，再到「场景」中关联", color = TextSecondary, fontSize = 11.sp)
                     }
                     OutlinedButton(
@@ -652,7 +653,7 @@ fun GatewayScreen(container: AppContainer) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("3. 核心状态机自检与运行日志", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("自检与日志", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Button(onClick = { container.runSelfCheck() }, modifier = Modifier.fillMaxWidth()) {
                     Text("运行 TC-01 ~ TC-06 安全规则自检")
                 }
@@ -694,7 +695,7 @@ fun GatewayScreen(container: AppContainer) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("4. M5 暗光深度学习引擎 (ONNX)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("视觉引擎", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Text(
                     text = "针对地下暗光、雨夜、强逆光自动启用 Gamma+CLAHE 增强与 XFeat/VPR 深度模型融合。",
                     color = TextSecondary,

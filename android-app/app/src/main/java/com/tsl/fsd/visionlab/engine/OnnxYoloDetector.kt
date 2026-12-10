@@ -4,6 +4,8 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import com.tsl.fsd.visionlab.logging.AppLogManager
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.min
@@ -15,6 +17,15 @@ import kotlin.math.min
 object OnnxYoloDetector {
     private const val TAG = "OnnxYoloDetector"
     const val INPUT_SIZE = 640
+    private const val PLANE_SIZE = INPUT_SIZE * INPUT_SIZE
+    private val inputLock = Any()
+    private val inputPlane by lazy { FloatArray(PLANE_SIZE) }
+    // Both detectors use the same input shape. Keep the buffer exclusive until inference completes.
+    private val inputBuffer by lazy {
+        ByteBuffer.allocateDirect(3 * PLANE_SIZE * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+    }
 
     val COCO_CLASSES = listOf(
         "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck",
@@ -105,28 +116,29 @@ object OnnxYoloDetector {
         classNames: List<String> = COCO_CLASSES
     ): List<YoloDetection> {
         if (grayBytes.isEmpty() || srcW <= 0 || srcH <= 0) return emptyList()
-        val planeSize = INPUT_SIZE * INPUT_SIZE
-        val chw = FloatArray(3 * planeSize)
-        for (dy in 0 until INPUT_SIZE) {
-            val sy = (dy * srcH / INPUT_SIZE).coerceIn(0, srcH - 1)
-            val srcRow = sy * srcW
-            val dstRow = dy * INPUT_SIZE
-            for (dx in 0 until INPUT_SIZE) {
-                val sx = (dx * srcW / INPUT_SIZE).coerceIn(0, srcW - 1)
-                val norm = (grayBytes[srcRow + sx].toInt() and 0xFF) / 255.0f
-                val outIdx = dstRow + dx
-                chw[outIdx] = norm
-                chw[planeSize + outIdx] = norm
-                chw[2 * planeSize + outIdx] = norm
+        return synchronized(inputLock) {
+            val plane = inputPlane
+            for (dy in 0 until INPUT_SIZE) {
+                val sy = (dy * srcH / INPUT_SIZE).coerceIn(0, srcH - 1)
+                val srcRow = sy * srcW
+                val dstRow = dy * INPUT_SIZE
+                for (dx in 0 until INPUT_SIZE) {
+                    val sx = (dx * srcW / INPUT_SIZE).coerceIn(0, srcW - 1)
+                    plane[dstRow + dx] = (grayBytes[srcRow + sx].toInt() and 0xFF) / 255.0f
+                }
             }
+            val input = inputBuffer
+            input.clear()
+            repeat(3) { input.put(plane) }
+            input.flip()
+            runOnnxTensor(env, session, input, confThresh, iouThresh, classNames)
         }
-        return runOnnxTensor(env, session, chw, confThresh, iouThresh, classNames)
     }
 
     private fun runOnnxTensor(
         env: OrtEnvironment,
         session: OrtSession,
-        chw: FloatArray,
+        input: FloatBuffer,
         confThresh: Float,
         iouThresh: Float,
         classNames: List<String>
@@ -134,7 +146,7 @@ object OnnxYoloDetector {
         val inputName = session.inputNames.firstOrNull() ?: return emptyList()
         val tensor = OnnxTensor.createTensor(
             env,
-            FloatBuffer.wrap(chw),
+            input,
             longArrayOf(1L, 3L, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
         )
         return try {

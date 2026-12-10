@@ -2,20 +2,46 @@ package com.tsl.fsd.visionlab
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -25,10 +51,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsl.fsd.visionlab.ui.DatasetsScreen
 import com.tsl.fsd.visionlab.ui.DriveScreen
@@ -37,9 +70,10 @@ import com.tsl.fsd.visionlab.ui.HelpDialog
 import com.tsl.fsd.visionlab.ui.ScenesScreen
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.BgDark
-import com.tsl.fsd.visionlab.ui.theme.CardDark
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
+import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.VisionLabTheme
+import com.tsl.fsd.visionlab.ui.theme.glassSurface
 
 private data class NavTab(val label: String, val icon: ImageVector)
 
@@ -48,6 +82,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         appContainer = AppContainer(applicationContext)
         setContent {
             VisionLabTheme {
@@ -64,45 +102,42 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VisionLabApp(container: AppContainer) {
     val tabs = remember {
         listOf(
-            NavTab("检测", Icons.Default.Videocam),
-            NavTab("场景", Icons.Default.Route),
-            NavTab("数据集", Icons.Default.VideoLibrary),
-            NavTab("设置", Icons.Default.Settings)
+            NavTab("检测", Icons.Outlined.Videocam),
+            NavTab("场景", Icons.Outlined.Route),
+            NavTab("数据集", Icons.Outlined.VideoLibrary),
+            NavTab("设置", Icons.Outlined.Settings)
         )
     }
-    var currentTab by remember { mutableIntStateOf(0) }
+    var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var showHelp by remember { mutableStateOf(false) }
 
     Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF17243B), BgDark, Color(0xFF101C2F))))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+        containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BgDark),
-                title = {
-                    Text("Tsl-FSD-VisionLab", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                },
-                actions = {
-                    IconButton(onClick = { showHelp = true }) {
-                        Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "帮助", tint = AccentCyan)
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = CardDark) {
-                tabs.forEachIndexed { idx, tab ->
-                    NavigationBarItem(
-                        selected = currentTab == idx,
-                        onClick = { currentTab = idx },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) }
-                    )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("VisionLab", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 23.sp)
+                IconButton(onClick = { showHelp = true }) {
+                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "帮助", tint = TextSecondary)
                 }
             }
+        },
+        bottomBar = {
+            FloatingNavigation(tabs, currentTab, onSelect = { currentTab = it })
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
@@ -117,5 +152,64 @@ private fun VisionLabApp(container: AppContainer) {
 
     if (showHelp) {
         HelpDialog(onDismiss = { showHelp = false })
+    }
+}
+
+@Composable
+private fun FloatingNavigation(tabs: List<NavTab>, currentTab: Int, onSelect: (Int) -> Unit) {
+    val selection by animateFloatAsState(
+        targetValue = currentTab.toFloat(),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 430f),
+        label = "Navigation selection"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .glassSurface(radius = 32.dp, elevation = 12.dp)
+                .padding(4.dp)
+                .selectableGroup()
+        ) {
+            val tabWidth = maxWidth / tabs.size
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = tabWidth * selection)
+                    .width(tabWidth)
+                    .height(52.dp)
+                    .padding(horizontal = 3.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0x507EB0F1), Color(0x2083B3F2))),
+                        CircleShape
+                    )
+                    .border(1.dp, Color(0x3EB8D7FF), CircleShape)
+            )
+            Row(Modifier.fillMaxWidth()) {
+                tabs.forEachIndexed { index, tab ->
+                    val selected = currentTab == index
+                    val tint = if (selected) AccentCyan else TextSecondary
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .clip(CircleShape)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                        Text(tab.label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }

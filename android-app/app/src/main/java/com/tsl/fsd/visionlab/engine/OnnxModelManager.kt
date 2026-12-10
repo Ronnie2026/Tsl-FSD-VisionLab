@@ -137,15 +137,15 @@ class OnnxModelManager(context: Context) {
         var provider = "CPU (4T)"
         val session = if (nnapiEnabled) {
             runCatching {
-                createSession(ortEnv, modelBytes, useNnapi = true).also { provider = "NNAPI + CPU" }
+                createSession(ortEnv, modelBytes, kind, useNnapi = true).also { provider = "NNAPI + CPU" }
             }.getOrElse { nnapiErr ->
                 AppLogManager.w(TAG, "${kind.defaultFileName} NNAPI 不可用，回退 CPU: ${nnapiErr.message}")
                 runCatching {
-                    createSession(ortEnv, modelBytes, useNnapi = false).also { provider = "CPU (回退)" }
+                    createSession(ortEnv, modelBytes, kind, useNnapi = false).also { provider = "CPU (回退)" }
                 }.getOrNull()
             }
         } else {
-            runCatching { createSession(ortEnv, modelBytes, useNnapi = false) }.getOrNull()
+            runCatching { createSession(ortEnv, modelBytes, kind, useNnapi = false) }.getOrNull()
         }
 
         if (session == null) {
@@ -176,10 +176,20 @@ class OnnxModelManager(context: Context) {
         AppLogManager.i(TAG, "加载 ONNX 成功: ${kind.defaultFileName} ($sourceLabel, $provider, $shapeSummary)")
     }
 
-    private fun createSession(env: OrtEnvironment, bytes: ByteArray, useNnapi: Boolean): OrtSession {
+    private fun createSession(
+        env: OrtEnvironment,
+        bytes: ByteArray,
+        kind: OnnxModelKind,
+        useNnapi: Boolean
+    ): OrtSession {
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(4)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            if (kind == OnnxModelKind.YOLO_LANDMARK || kind == OnnxModelKind.YOLO_TT100K) {
+                // Keep detector working memory from being retained between analyses of paused frames.
+                setCPUArenaAllocator(false)
+                setMemoryPatternOptimization(false)
+            }
             if (useNnapi) {
                 addNnapi()
             }

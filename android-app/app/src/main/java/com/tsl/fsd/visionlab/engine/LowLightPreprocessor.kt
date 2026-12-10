@@ -119,7 +119,11 @@ object LowLightPreprocessor {
             }
 
             val clahe = Imgproc.createCLAHE(metrics.claheClip, Size(8.0, 8.0))
-            clahe.apply(claheInput, dstEnhanced)
+            try {
+                clahe.apply(claheInput, dstEnhanced)
+            } finally {
+                clahe.collectGarbage()
+            }
         } finally {
             work.release()
             lutMat.release()

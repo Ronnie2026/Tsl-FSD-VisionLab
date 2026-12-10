@@ -11,6 +11,7 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -38,10 +39,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -85,6 +91,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -93,10 +100,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -117,7 +126,6 @@ import com.tsl.fsd.visionlab.recorder.VoiceMemoRecognizer
 import com.tsl.fsd.visionlab.sensor.OrientationSensorHelper
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
-import com.tsl.fsd.visionlab.ui.theme.BgDark
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
 import com.tsl.fsd.visionlab.ui.theme.CardElevated
@@ -126,11 +134,18 @@ import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 import com.tsl.fsd.visionlab.ui.theme.WarnAmberBg
+import com.tsl.fsd.visionlab.ui.theme.glassSurface
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private val datasetFrameDispatcher = Dispatchers.IO.limitedParallelism(1)
 
 private data class DatasetDraft(
     val editingPackId: String? = null,
@@ -169,7 +184,7 @@ fun DatasetsScreen(container: AppContainer) {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(12.dp),
+                .padding(start = 16.dp, top = 5.dp, end = 16.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 顶部栏：新建数据集 + 扫码导入 PC 预标注
@@ -179,8 +194,8 @@ fun DatasetsScreen(container: AppContainer) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("数据集管理 (${datasets.size})", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("新建名称、录制视频、标定转向点并保存", color = TextSecondary, fontSize = 11.sp)
+                    Text("数据集", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
+                    Text("${datasets.size} 个数据集", color = TextSecondary, fontSize = 12.sp)
                 }
                 Button(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -199,20 +214,22 @@ fun DatasetsScreen(container: AppContainer) {
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("扫码导入 PC 预标注并新建数据集", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                Text("扫码导入 PC 标注", fontSize = 13.sp)
             }
 
             if (datasets.isEmpty()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    border = BorderStroke(1.dp, BorderLine),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 44.dp, horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Icon(Icons.Default.VideoFile, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(30.dp))
+                    Text("还没有数据集", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        text = "暂无数据集。点击右上角「新建数据集」即可录制视频并标定左右转关键帧。",
+                        text = "新建后可录制视频、标记路线提示。",
                         color = TextSecondary,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(16.dp)
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -542,12 +559,12 @@ private fun DatasetEditorView(
 
     // 暂停时按时间抽帧预览（防抖 120ms）
     val quantizedTenthSec = (sliderSec * 5f).toInt()
-    LaunchedEffect(videoUri, quantizedTenthSec, isPlaying, semanticAssistEnabled) {
-        if (isPlaying) return@LaunchedEffect
+    LaunchedEffect(videoUri, quantizedTenthSec, isPlaying, semanticAssistEnabled, showRecorderDialog, saving) {
+        if (isPlaying || showRecorderDialog || saving) return@LaunchedEffect
         val uri = videoUri ?: return@LaunchedEffect
         if (durationSec <= 0f) return@LaunchedEffect
         delay(120L)
-        val analyzed = withContext(Dispatchers.IO) {
+        val analyzed = withContext(datasetFrameDispatcher) {
             val bmp = runCatching {
                 val r = MediaMetadataRetriever()
                 try {
@@ -562,6 +579,10 @@ private fun DatasetEditorView(
                     runCatching { r.release() }
                 }
             }.getOrNull()
+            if (!isActive) {
+                bmp?.recycle()
+                ensureActive()
+            }
             if (bmp == null) {
                 Triple(null, null, emptyList<YoloDetection>())
             } else if (semanticAssistEnabled) {
@@ -612,7 +633,7 @@ private fun DatasetEditorView(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. 数据集名称与环境属性", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("数据集信息", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -662,7 +683,7 @@ private fun DatasetEditorView(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("2. 录制或导入视频", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("视频", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -760,7 +781,14 @@ private fun DatasetEditorView(
                                         videoViewRef = this
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                onReset = null,
+                                onRelease = { player ->
+                                    player.setOnPreparedListener(null)
+                                    player.setOnCompletionListener(null)
+                                    player.stopPlayback()
+                                    if (videoViewRef === player) videoViewRef = null
+                                }
                             )
                         } else {
                             val img = previewFrame
@@ -1268,6 +1296,12 @@ internal fun evaluateLabelHealth(labels: List<LabelEntry>, durationSec: Float): 
     return true to "✓ 标定结构健康：${sorted.size} 个连续关键点（最大间隔 ${"%.1f".format(maxGap)}s ≤ 5s），可直接保存并开「纯视觉」验证。"
 }
 
+private enum class RecordingAudioMode(val label: String) {
+    VOICE_MEMOS("语音备注"),
+    ORIGINAL_AUDIO("录制原声"),
+    SILENT("无声")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoRecorderDialog(
@@ -1277,6 +1311,7 @@ private fun VideoRecorderDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val previewHeight = (LocalConfiguration.current.screenHeightDp * 0.39f).coerceIn(150f, 322f).dp
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -1290,25 +1325,24 @@ private fun VideoRecorderDialog(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    // 需要在 camera 回调里串行申请麦克风权限，用 ref 中转
-    var micPermLauncherRef by remember { mutableStateOf<androidx.activity.result.ActivityResultLauncher<String>?>(null) }
-    var voiceMemoEnabled by remember { mutableStateOf(true) }
-    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasCameraPerm = granted
-        if (granted && !hasMicPerm) {
-            micPermLauncherRef?.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
+    var audioMode by remember { mutableStateOf(RecordingAudioMode.VOICE_MEMOS) }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMicPerm = granted
-        if (!granted) voiceMemoEnabled = false
     }
-    micPermLauncherRef = micPermLauncher
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasCameraPerm = granted
+        if (granted && !hasMicPerm && audioMode != RecordingAudioMode.SILENT) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var isRecording by remember { mutableStateOf(false) }
+    var isFinalizing by remember { mutableStateOf(false) }
+    var dialogActive by remember { mutableStateOf(true) }
+    var recordingError by remember { mutableStateOf<String?>(null) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var recordStartMs by remember { mutableStateOf(0L) }
     var recordedMarks by remember { mutableStateOf<List<Pair<Double, CommandType>>>(emptyList()) }
@@ -1342,6 +1376,7 @@ private fun VideoRecorderDialog(
 
     DisposableEffect(Unit) {
         onDispose {
+            dialogActive = false
             runCatching { activeRecording?.stop() }
             runCatching { cameraProviderRef?.unbindAll() }
         }
@@ -1353,30 +1388,36 @@ private fun VideoRecorderDialog(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            color = BgDark,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, BorderLine),
+        Box(
             modifier = Modifier
+                .widthIn(max = 540.dp)
                 .fillMaxWidth()
                 .padding(14.dp)
+                .glassSurface(radius = 29.dp, elevation = 16.dp)
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("录制数据集视频", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("录制视频", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 23.sp)
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp)
-                        .background(Color.Black, RoundedCornerShape(10.dp)),
+                        .height(previewHeight)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     if (hasCameraPerm) {
                         AndroidView(
                             factory = { ctx ->
-                                val previewView = PreviewView(ctx)
+                                val previewView = PreviewView(ctx).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                }
                                 val future = ProcessCameraProvider.getInstance(ctx)
                                 future.addListener({
+                                    if (!dialogActive) return@addListener
                                     runCatching {
                                         val provider = future.get()
                                         cameraProviderRef = provider
@@ -1387,7 +1428,6 @@ private fun VideoRecorderDialog(
                                             .setQualitySelector(QualitySelector.from(Quality.HD))
                                             .build()
                                         val vc = VideoCapture.withOutput(recorder)
-                                        videoCaptureRef = vc
                                         provider.unbindAll()
                                         provider.bindToLifecycle(
                                             lifecycleOwner,
@@ -1395,6 +1435,7 @@ private fun VideoRecorderDialog(
                                             preview,
                                             vc
                                         )
+                                        videoCaptureRef = vc
                                     }.onFailure { err ->
                                         AppLogManager.e("VideoRecorderDialog", "录像相机绑定失败", err)
                                     }
@@ -1491,7 +1532,7 @@ private fun VideoRecorderDialog(
                             )
                         }
                         // 语音备注实时反馈
-                        if (voiceMemoEnabled && hasMicPerm) {
+                        if (audioMode == RecordingAudioMode.VOICE_MEMOS && hasMicPerm) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -1545,73 +1586,96 @@ private fun VideoRecorderDialog(
                     }
                 }
 
-                Surface(
-                    color = CardDark,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Text("录制声音", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        modifier = Modifier.fillMaxWidth()
+                            .background(Color(0xFF111A2A), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("🎤", fontSize = 15.sp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "语音备注自动识别",
-                                color = TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
+                        RecordingAudioMode.entries.forEach { mode ->
+                            val selected = audioMode == mode
+                            val selectionFill by animateColorAsState(
+                                if (selected) CardElevated else Color.Transparent,
+                                label = "Recording sound selection"
                             )
-                            Text(
-                                text = when {
-                                    !hasMicPerm -> "需授予麦克风权限后使用"
-                                    !voiceMemoEnabled -> "已关闭"
-                                    isRecording -> memoStatus
-                                    else -> "录制时口述备注，自动生成回放书签"
-                                },
-                                color = TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Box(
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(selectionFill)
+                                    .selectable(
+                                        selected = selected,
+                                        enabled = !isRecording,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            audioMode = mode
+                                            recordingError = null
+                                            if (!hasMicPerm && mode != RecordingAudioMode.SILENT) {
+                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        }
+                                    )
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    mode.label,
+                                    color = if (selected) AccentCyan else TextSecondary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
-                        Switch(
-                            checked = voiceMemoEnabled && hasMicPerm,
-                            onCheckedChange = { wantOn ->
-                                if (wantOn && !hasMicPerm) {
-                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                } else {
-                                    voiceMemoEnabled = wantOn
-                                }
-                            },
-                            enabled = !isRecording
-                        )
                     }
-                }
-
-                if (isRecording) {
                     Text(
-                        text = "车内快捷打点（可选）：接近路口时顺手点一下，录完直接带入标定",
-                        color = AccentCyan,
-                        fontSize = 11.sp
+                        text = when (audioMode) {
+                            RecordingAudioMode.VOICE_MEMOS -> when {
+                                !hasMicPerm -> "授权麦克风后可生成回放书签"
+                                isRecording -> memoStatus
+                                else -> "将口述备注转成回放书签"
+                            }
+                            RecordingAudioMode.ORIGINAL_AUDIO -> if (hasMicPerm) {
+                                "原声随视频保存，可离线录制"
+                            } else {
+                                "录制原声需要麦克风权限"
+                            }
+                            RecordingAudioMode.SILENT -> "只保存画面"
+                        },
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                recordingError?.let { Text(it, color = WarnAmber, fontSize = 12.sp) }
+
+                if (isRecording && !isFinalizing) {
+                    Text(
+                        text = "快速标记",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
-                            "记:过渡" to CommandType.NONE,
-                            "记:左转" to CommandType.LEFT_TURN,
-                            "记:右转" to CommandType.RIGHT_TURN,
-                            "记:直行" to CommandType.STRAIGHT
+                            "过渡" to CommandType.NONE,
+                            "左转" to CommandType.LEFT_TURN,
+                            "右转" to CommandType.RIGHT_TURN,
+                            "直行" to CommandType.STRAIGHT
                         ).forEach { (btnLabel, cmd) ->
                             OutlinedButton(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 onClick = {
                                     val sec = (((System.currentTimeMillis() - recordStartMs).coerceAtLeast(100L)) / 100.0).toInt() / 10.0
                                     recordedMarks = recordedMarks + (sec to cmd)
-                                    Toast.makeText(context, "已记录 ${btnLabel.removePrefix("记:")} @ ${sec}s", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "已标记${btnLabel} · ${sec}s", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
                                 Text(btnLabel, fontSize = 12.sp, maxLines = 1, softWrap = false)
@@ -1624,50 +1688,86 @@ private fun VideoRecorderDialog(
                     OutlinedButton(
                         enabled = !isRecording,
                         onClick = onDismiss,
-                        modifier = Modifier.weight(1f)
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Text("取消")
                     }
                     Button(
-                        enabled = hasCameraPerm && videoCaptureRef != null,
+                        enabled = hasCameraPerm && videoCaptureRef != null && !isFinalizing,
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (isRecording) DangerRed else AccentCyan,
-                            contentColor = if (isRecording) Color.White else Color(0xFF071B17)
+                            contentColor = Color(0xFF152132)
                         ),
                         onClick = {
                             if (!isRecording) {
                                 val vc = videoCaptureRef ?: return@Button
+                                val captureAudio = audioMode == RecordingAudioMode.ORIGINAL_AUDIO
+                                val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                    PackageManager.PERMISSION_GRANTED
+                                hasMicPerm = micGranted
+                                if (captureAudio && !micGranted) {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    return@Button
+                                }
+                                val recognizeMemos = audioMode == RecordingAudioMode.VOICE_MEMOS && micGranted
                                 val opts = FileOutputOptions.Builder(outputFile).build()
+                                recordingError = null
                                 recordedMarks = emptyList()
                                 recordStartMs = System.currentTimeMillis()
-                                isRecording = true
-                                if (voiceMemoEnabled && hasMicPerm) {
-                                    voiceMemoHelper.start(recordStartMs)
-                                }
-                                activeRecording = vc.output
-                                    .prepareRecording(context, opts)
-                                    .start(ContextCompat.getMainExecutor(context)) { ev ->
-                                        if (ev is VideoRecordEvent.Finalize) {
+                                runCatching {
+                                    val pending = vc.output.prepareRecording(context, opts)
+                                    if (captureAudio) pending.withAudioEnabled()
+                                    activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                                        if (event is VideoRecordEvent.Finalize && dialogActive) {
+                                            activeRecording = null
                                             isRecording = false
-                                            voiceMemoHelper.stop()
-                                            if (ev.hasError()) {
-                                                AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${ev.error}")
-                                                Toast.makeText(context, "录制失败: ${ev.error}", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                onRecorded(outputFile, recordedMarks, voiceMemoHelper.memos.value)
+                                            isFinalizing = false
+                                            if (recognizeMemos) voiceMemoHelper.stop()
+                                            val audio = event.recordingStats.audioStats
+                                            when {
+                                                event.hasError() -> {
+                                                    AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${event.error}", event.cause)
+                                                    recordingError = "录制失败（错误 ${event.error}），请重试"
+                                                }
+                                                captureAudio && !audio.hasAudio() -> {
+                                                    AppLogManager.e("VideoRecorderDialog", "原声录制异常: ${audio.audioState}", audio.errorCause)
+                                                    recordingError = "原声未录入，请检查麦克风权限和系统麦克风开关后重录"
+                                                }
+                                                else -> {
+                                                    val memos = if (recognizeMemos) voiceMemoHelper.memos.value else emptyList()
+                                                    onRecorded(outputFile, recordedMarks, memos)
+                                                }
                                             }
                                         }
                                     }
+                                    isRecording = true
+                                    if (recognizeMemos) voiceMemoHelper.start(recordStartMs)
+                                }.onFailure { error ->
+                                    AppLogManager.e("VideoRecorderDialog", "无法开始录制", error)
+                                    recordingError = if (captureAudio) {
+                                        "无法开启原声录制，请检查麦克风权限后重试"
+                                    } else {
+                                        "无法开始录制，请重试"
+                                    }
+                                }
                             } else {
+                                isFinalizing = true
                                 activeRecording?.stop()
-                                activeRecording = null
                             }
                         },
-                        modifier = Modifier.weight(1.5f)
+                        modifier = Modifier.weight(1.5f).heightIn(min = 48.dp)
                     ) {
                         Icon(if (isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isRecording) "停止并采用" else "开始录制")
+                        Text(
+                            when {
+                                isFinalizing -> "正在保存"
+                                isRecording -> "停止并采用"
+                                else -> "开始录制"
+                            }
+                        )
                     }
                 }
             }
