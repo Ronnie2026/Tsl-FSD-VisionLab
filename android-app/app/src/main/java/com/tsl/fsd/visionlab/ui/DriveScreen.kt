@@ -514,7 +514,7 @@ private fun DriveStatusAndControls(
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = if (boundDatasetCount == 0) "尚未关联数据集" else decision.geoState.labelZh,
+                text = if (boundDatasetCount == 0) "还没有可识别的路线样本" else decision.geoState.labelZh,
                 color = TextPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
@@ -523,7 +523,7 @@ private fun DriveStatusAndControls(
                 text = if (boundDatasetCount == 0) {
                     "$activeSceneCount 个启用场景 · $dispatchStatus"
                 } else {
-                    "$activeSceneCount 个启用场景 · $boundDatasetCount 个关联数据集 · $dispatchStatus"
+                    "$activeSceneCount 个启用场景 · $boundDatasetCount 个路线样本 · $dispatchStatus"
                 },
                 color = if (gatewayCfg.externalDispatchEnabled) WarnAmber else TextSecondary,
                 fontSize = 12.sp
@@ -531,7 +531,7 @@ private fun DriveStatusAndControls(
         }
         if (boundDatasetCount == 0) {
             TextButton(onClick = onNavigateToScenes) {
-                Text("关联场景", fontSize = 12.sp)
+                Text("去录制", fontSize = 12.sp)
             }
         }
     }

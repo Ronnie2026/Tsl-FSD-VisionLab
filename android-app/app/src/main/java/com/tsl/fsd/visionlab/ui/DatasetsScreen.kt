@@ -124,6 +124,7 @@ import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
+import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.recorder.DatasetCapture
 import com.tsl.fsd.visionlab.recorder.VoiceMemoRecognizer
 import com.tsl.fsd.visionlab.sensor.OrientationSensorHelper
@@ -187,18 +188,27 @@ private data class DatasetDraft(
     val videoUri: Uri? = null,
     val videoPathHint: String = "",
     val labels: List<LabelEntry> = emptyList(),
-    val labelsOrVideoModified: Boolean = true
+    val labelsOrVideoModified: Boolean = true,
+    val recordingScene: SceneRecord? = null
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DatasetsScreen(container: AppContainer) {
+fun DatasetsScreen(
+    container: AppContainer,
+    recordingScene: SceneRecord? = null,
+    onExit: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val datasets by container.orbRoutePacks.collectAsState()
     val scenes by container.scenes.collectAsState()
 
-    var draft by remember { mutableStateOf<DatasetDraft?>(null) }
+    var draft by remember(recordingScene) {
+        mutableStateOf(recordingScene?.let {
+            DatasetDraft(name = "${it.name}路线", recordingScene = it)
+        })
+    }
     var deleteConfirmTarget by remember { mutableStateOf<OrbRoutePack?>(null) }
     var semanticPreviewPack by remember { mutableStateOf<OrbRoutePack?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -210,9 +220,12 @@ fun DatasetsScreen(container: AppContainer) {
         DatasetEditorView(
             container = container,
             initialDraft = activeDraft,
-            onBack = { draft = null }
+            onBack = {
+                if (recordingScene != null) onExit() else draft = null
+            }
         )
     } else {
+        BackHandler(onBack = onExit)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -227,8 +240,9 @@ fun DatasetsScreen(container: AppContainer) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("数据集", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
-                    Text("${datasets.size} 个数据集", color = TextSecondary, fontSize = 12.sp)
+                    TextButton(onClick = onExit) { Text("返回路线") }
+                    Text("路线样本库", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 25.sp)
+                    Text("${datasets.size} 个样本", color = TextSecondary, fontSize = 12.sp)
                 }
                 Button(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -236,7 +250,7 @@ fun DatasetsScreen(container: AppContainer) {
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新建数据集", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("新建样本", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -559,11 +573,13 @@ private fun DatasetEditorView(
         )
     }
     var saving by remember { mutableStateOf(false) }
-    var showRecorderDialog by remember { mutableStateOf(false) }
+    var showRecorderDialog by remember(initialDraft) { mutableStateOf(initialDraft.recordingScene != null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var voiceMemos by remember(initialDraft) { mutableStateOf<List<VoiceMemoEntry>>(emptyList()) }
     val allScenes by container.scenes.collectAsState()
-    var attachSceneIds by remember(initialDraft) { mutableStateOf(emptySet<String>()) }
+    var attachSceneIds by remember(initialDraft) {
+        mutableStateOf(setOfNotNull(initialDraft.recordingScene?.sceneId))
+    }
 
     BackHandler(enabled = !saving) {
         if (needReextract) {
@@ -696,7 +712,11 @@ private fun DatasetEditorView(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = AccentCyan)
             }
             Text(
-                text = if (initialDraft.editingPackId == null) "新建标定数据集" else "编辑数据集",
+                text = when {
+                    initialDraft.recordingScene != null -> "${initialDraft.recordingScene.name} · 路线标记"
+                    initialDraft.editingPackId == null -> "新建路线样本"
+                    else -> "编辑路线样本"
+                },
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
@@ -1182,7 +1202,7 @@ private fun DatasetEditorView(
         }
 
         // 4. 保存操作
-        if (allScenes.isNotEmpty()) {
+        if (allScenes.isNotEmpty() && initialDraft.recordingScene == null) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardDark),
                 border = BorderStroke(1.dp, BorderLine),
@@ -1255,10 +1275,10 @@ private fun DatasetEditorView(
                 ) { res ->
                     saving = false
                     res.onSuccess { pack ->
-                        val extra = if (pack.semanticJsonPath.isNotBlank()) " + 语义/检测JSON" else ""
                         Toast.makeText(
                             context,
-                            "保存成功：${pack.displayName} (${pack.keyframes.size} 关键帧$extra)",
+                            initialDraft.recordingScene?.let { "路线已保存到「${it.name}」" }
+                                ?: "路线样本已保存：${pack.displayName}",
                             Toast.LENGTH_LONG
                         ).show()
                         onBack()
@@ -1272,9 +1292,9 @@ private fun DatasetEditorView(
             if (saving) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(18.dp).width(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在提取视觉特征并保存...")
+                Text("正在保存路线样本…")
             } else {
-                Text("提取视觉特征 (ORB+XFeat+VPR) 并保存")
+                Text(if (initialDraft.recordingScene != null) "保存到${initialDraft.recordingScene.name}" else "保存路线样本")
             }
         }
     }

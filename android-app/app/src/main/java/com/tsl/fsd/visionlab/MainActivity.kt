@@ -38,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +67,7 @@ import com.tsl.fsd.visionlab.ui.DriveScreen
 import com.tsl.fsd.visionlab.ui.GatewayScreen
 import com.tsl.fsd.visionlab.ui.HelpDialog
 import com.tsl.fsd.visionlab.ui.ScenesScreen
+import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.BgDark
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
@@ -106,9 +106,8 @@ class MainActivity : ComponentActivity() {
 private fun VisionLabApp(container: AppContainer) {
     val tabs = remember {
         listOf(
-            NavTab("检测", Icons.Outlined.Videocam),
-            NavTab("场景", Icons.Outlined.Route),
-            NavTab("数据集", Icons.Outlined.VideoLibrary),
+            NavTab("识别", Icons.Outlined.Videocam),
+            NavTab("路线", Icons.Outlined.Route),
             NavTab("设置", Icons.Outlined.Settings)
         )
     }
@@ -143,8 +142,7 @@ private fun VisionLabApp(container: AppContainer) {
         Box(modifier = Modifier.padding(innerPadding)) {
             when (currentTab) {
                 0 -> DriveScreen(container = container, onNavigateToScenes = { currentTab = 1 })
-                1 -> ScenesScreen(container)
-                2 -> DatasetsScreen(container)
+                1 -> RoutesWorkspace(container)
                 else -> GatewayScreen(container)
             }
         }
@@ -152,6 +150,25 @@ private fun VisionLabApp(container: AppContainer) {
 
     if (showHelp) {
         HelpDialog(onDismiss = { showHelp = false })
+    }
+}
+
+@Composable
+private fun RoutesWorkspace(container: AppContainer) {
+    var recordingScene by remember { mutableStateOf<SceneRecord?>(null) }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
+    val scene = recordingScene
+    if (scene != null || showLibrary) {
+        DatasetsScreen(container, recordingScene = scene, onExit = {
+            recordingScene = null
+            showLibrary = false
+        })
+    } else {
+        ScenesScreen(
+            container,
+            onRecord = { recordingScene = it },
+            onOpenLibrary = { showLibrary = true }
+        )
     }
 }
 

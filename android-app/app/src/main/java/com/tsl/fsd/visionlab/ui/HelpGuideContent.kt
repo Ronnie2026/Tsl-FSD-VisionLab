@@ -35,7 +35,7 @@ data class HelpSection(
 )
 
 object HelpGuideContent {
-    const val GUIDE_VERSION = "v0.9 · 四模块极简版"
+    const val GUIDE_VERSION = "识别 · 路线 · 设置"
 
     val sections: List<HelpSection> = listOf(
         HelpSection(
@@ -46,23 +46,16 @@ object HelpGuideContent {
             )
         ),
         HelpSection(
-            title = "数据集",
+            title = "路线",
             bullets = listOf(
-                "在「数据集」页点击「新建数据集」，填写名称、来向与光线后，可现场「录制视频」或「选已有视频」。",
-                "拖动视频时间滑块查看画面帧，标记左转 / 右转 / 直行时间点后保存提取 ORB 特征；也支持对已有数据集随时编辑或删除。"
+                "打开「路线」，在对应的场景点「录制路线」。回看视频并标记左转、直行或右转，保存后自动加入该场景。",
+                "「场景设置」管理围栏、信标和关联样本。「路线样本库」可编辑旧样本、导入 PC 标注和导出采集包。"
             )
         ),
         HelpSection(
-            title = "场景",
+            title = "识别",
             bullets = listOf(
-                "在「场景」页罗列已有场景或「新建场景」。",
-                "在「信标分组」关联已有分组，在「关联数据集」加入对应来向和光线的数据集。"
-            )
-        ),
-        HelpSection(
-            title = "路线检测",
-            bullets = listOf(
-                "App 启动默认停留在「检测」页并自动开启实时视频识别，匹配命中已启用的场景后立即语音播报并按开关决定是否外发指令。",
+                "App 默认打开「识别」页。匹配到启用场景里的路线提示点后，按当前设置提示方向。",
                 "室内桌面调试可用「纯视觉」。在「诊断与仿真」查看识别、亮度和传感器信息。"
             )
         ),
@@ -70,7 +63,7 @@ object HelpGuideContent {
             title = "视觉引擎",
             bullets = listOf(
                 "在「设置 → 视觉引擎」查看当前识别模式与暗光增强设置。",
-                "旧数据集可在「数据集」页点击「补提 M5 深度特征」一键升级；如需扩展自定义 .onnx 或 YOLO 检测，可展开「高级模型扩展」进行配置。"
+                "旧样本可在「路线样本库」点击「补提 M5 深度特征」。自定义模型位于「高级模型扩展」。"
             )
         )
     )

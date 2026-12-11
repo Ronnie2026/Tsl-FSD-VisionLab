@@ -773,9 +773,9 @@ class AppContainer(context: Context) {
         )
         _lastMatchedPackLabel.value = if (_orbRoutePacks.value.isEmpty()) "尚未建立数据集" else "场景尚未加入数据集"
         _lastOrbStats.value = if (_orbRoutePacks.value.isEmpty()) {
-            "请到「数据集」新建并录制标定视频，再到「场景」加入"
+            "打开「路线」，选择场景并录制路线"
         } else {
-            "已有 ${_orbRoutePacks.value.size} 个数据集，请到「场景」页勾选题联"
+            "已有 ${_orbRoutePacks.value.size} 个路线样本，请检查场景关联、启用状态和镜头"
         }
         updateDecisionAndNotifyActivation(out, now)
     }
