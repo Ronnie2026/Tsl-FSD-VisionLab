@@ -34,6 +34,7 @@ internal class CaptureSensors(
     private val startNs: Long,
     private val wifiEnabled: Boolean,
     private val bleEnabled: Boolean,
+    private val gpsEnabled: Boolean,
     private val sample: (String, Long, JSONObject) -> Unit
 ) : SensorEventListener {
     private val app = context.applicationContext
@@ -126,7 +127,7 @@ internal class CaptureSensors(
         }
         register(Sensor.TYPE_MAGNETIC_FIELD, "magnetometer", 100_000)
         register(Sensor.TYPE_PRESSURE, "pressure", 200_000)
-        startLocation()
+        if (gpsEnabled) startLocation() else status("gps", "off")
         if (!bleEnabled) status("ble", "off")
         else if (signalIds == null) status("ble", "signal_id_unavailable")
         else startBle()

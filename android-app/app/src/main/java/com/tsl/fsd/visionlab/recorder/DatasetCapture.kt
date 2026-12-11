@@ -24,7 +24,8 @@ internal class DatasetCapture(
     val requestedNs: Long,
     private val audioMode: String,
     private val wifiEnabled: Boolean,
-    private val bleEnabled: Boolean
+    private val bleEnabled: Boolean,
+    private val gpsEnabled: Boolean = true
 ) {
     val timeline = CaptureTimeline(requestedNs)
     private val directory = checkNotNull(videoFile.parentFile)
@@ -33,7 +34,7 @@ internal class DatasetCapture(
     private var writer: BufferedWriter? = null
     private var failed = false
     private val counts = mutableMapOf<String, Int>()
-    private val sensors = CaptureSensors(context, worker, requestedNs, wifiEnabled, bleEnabled, ::append)
+    private val sensors = CaptureSensors(context, worker, requestedNs, wifiEnabled, bleEnabled, gpsEnabled, ::append)
 
     @Volatile
     private var endNs = Long.MAX_VALUE
@@ -74,7 +75,7 @@ internal class DatasetCapture(
         if (closing) return
         closing = true
         stopSampling()
-        val manifest = buildManifest(timeline, requestedNs, endNs, durationNs, audioMode, wifiEnabled, bleEnabled)
+        val manifest = buildManifest(timeline, requestedNs, endNs, durationNs, audioMode, wifiEnabled, bleEnabled, gpsEnabled)
         worker.post {
             runCatching {
                 closeWriter()
@@ -136,7 +137,8 @@ internal class DatasetCapture(
             durationNs: Long,
             audioMode: String,
             wifiEnabled: Boolean,
-            bleEnabled: Boolean
+            bleEnabled: Boolean,
+            gpsEnabled: Boolean = true
         ): JSONObject = JSONObject()
             .put("schema_version", 1)
             .put("video_file", VIDEO)
@@ -153,6 +155,7 @@ internal class DatasetCapture(
             .put("audio_mode", audioMode)
             .put("wifi_enabled", wifiEnabled)
             .put("ble_enabled", bleEnabled)
+            .put("gps_enabled", gpsEnabled)
             .put("signal_id_scheme", "install_hmac_sha256_v1")
 
         internal fun writeBundle(directory: File, output: OutputStream) {

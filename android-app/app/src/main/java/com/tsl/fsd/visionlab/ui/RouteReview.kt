@@ -1,0 +1,493 @@
+package com.tsl.fsd.visionlab.ui
+
+import android.content.Intent
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.engine.YoloDetection
+import com.tsl.fsd.visionlab.logging.AppLogManager
+import com.tsl.fsd.visionlab.model.CommandType
+import com.tsl.fsd.visionlab.model.GeoFence
+import com.tsl.fsd.visionlab.model.LabelEntry
+import com.tsl.fsd.visionlab.recorder.CaptureReferences
+import com.tsl.fsd.visionlab.recorder.DatasetCapture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scenes by container.scenes.collectAsState()
+    var uri by remember(initial) { mutableStateOf(initial.videoUri) }
+    var marks by remember(initial) { mutableStateOf(initial.labels) }
+    var name by remember(initial) { mutableStateOf(initial.name) }
+    var approach by remember(initial) { mutableStateOf(initial.approach) }
+    var recorder by remember(initial) { mutableStateOf(initial.recordingScene != null && initial.videoUri == null) }
+    var exclusions by remember(initial) { mutableStateOf(initial.excludedReferenceSignals) }
+    var confirmExit by remember { mutableStateOf(false) }
+    var showSave by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var chosenScene by remember(initial) { mutableStateOf(initial.recordingScene?.sceneId) }
+    val dirty = uri != initial.videoUri || marks != initial.labels || exclusions != initial.excludedReferenceSignals
+    val requestExit: () -> Unit = { if (dirty) confirmExit = true else onExit() }
+    var readingReferences by remember(uri) { mutableStateOf(uri != null) }
+    val references by produceState<CaptureReferences?>(null, uri) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            val current = uri ?: return@withContext null
+            val path = current.path ?: return@withContext null
+            if (current.scheme != "file") return@withContext null
+            DatasetCapture.bundleDirectory(context, File(path))?.let {
+                runCatching { CaptureReferences.load(it) }.getOrNull()
+            }
+        }
+        readingReferences = false
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
+        if (selected != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(selected, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            if (uri != null && uri != selected) marks = emptyList()
+            uri = selected
+            exclusions = emptySet()
+        }
+    }
+    val labelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
+        if (selected != null) scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val stream = checkNotNull(context.contentResolver.openInputStream(selected))
+                    LabelEntry.parseFromJsonString(stream.bufferedReader().use { it.readText() })
+                }
+            }.onSuccess { imported ->
+                marks = (marks + imported).sortedBy { it.videoSeconds }
+            }.onFailure {
+                Toast.makeText(context, "无法读取标注文件", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    if (recorder) {
+        RouteRecorder(
+            container, initial.recordingScene?.name?.let { "录制 · $it" } ?: "录制路线",
+            newOutputFile = { container.createDatasetVideoOutputFile(name.ifBlank { "route" }) },
+            onDismiss = {
+                recorder = false
+                if (initial.recordingScene != null && uri == null) onExit()
+            },
+            onRecorded = {
+                uri = Uri.fromFile(it)
+                marks = emptyList()
+                exclusions = emptySet()
+                recorder = false
+            }
+        )
+        return
+    }
+
+    val source = uri
+    if (source != null) {
+        RouteVideoReview(
+            container = container,
+            uri = source,
+            title = "标注 · ${initial.recordingScene?.name ?: name.ifBlank { "路线" }}",
+            marks = marks,
+            references = references,
+            exclusions = exclusions,
+            onExclusions = { exclusions = it },
+            onMarks = { marks = it },
+            onMark = { command, timeMs ->
+                val seconds = timeMs / 1_000.0
+                val mark = LabelEntry(
+                    sessionId = "route_review",
+                    routeId = initial.recordingScene?.sceneId ?: name.ifBlank { "route" },
+                    scenario = "road_recording",
+                    lens = container.selectedLens.value.wireName,
+                    approach = approach,
+                    videoSeconds = seconds,
+                    replayStep = null,
+                    direction = command.labelZh,
+                    command = command.wireName,
+                    leadTimeMs = 2_500,
+                    landmarkNote = "",
+                    state = "candidate"
+                )
+                marks = (marks.filter { abs((it.videoSeconds ?: -1.0) - seconds) >= 0.10 } + mark)
+                    .sortedBy { it.videoSeconds }
+            },
+            onSave = { showSave = true; saveError = null },
+            referencesReady = !readingReferences,
+            onSelectVideo = { videoPicker.launch(arrayOf("video/*")) },
+            onExit = requestExit
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = requestExit,
+            title = { Text("路线标注") },
+            text = {
+                Column {
+                    Button(onClick = { videoPicker.launch(arrayOf("video/*")) }) { Text("选择已有视频") }
+                    TextButton(onClick = { recorder = true }) { Text("录制路线") }
+                    TextButton(onClick = { labelPicker.launch(arrayOf("application/json", "text/*")) }) { Text("导入标注 JSON") }
+                    if (marks.isNotEmpty()) Text("已载入 ${marks.size} 条标注")
+                    if (initial.editingPackId != null) TextButton(onClick = { showSave = true }) { Text("编辑路线名称") }
+                }
+            },
+            confirmButton = { TextButton(onClick = requestExit) { Text("返回") } }
+        )
+    }
+
+    if (confirmExit) {
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("退出标注？") },
+            text = { Text("已录制的原视频可在「已录采集包」重新打开。未保存的标注和参考信号修改会丢失。") },
+            confirmButton = { TextButton(onClick = onExit) { Text("退出") } },
+            dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("继续标注") } }
+        )
+    }
+
+    if (showSave) {
+        AlertDialog(
+            onDismissRequest = { if (!saving) showSave = false },
+            title = { Text("保存路线") },
+            text = {
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(name, { name = it }, label = { Text("走法名称") }, singleLine = true)
+                    OutlinedTextField(approach, { approach = it }, label = { Text("来向（可选）") }, singleLine = true)
+                    if (initial.recordingScene == null && initial.editingPackId == null && scenes.isNotEmpty()) {
+                        Text("加入场景", modifier = Modifier.padding(top = 8.dp))
+                        scenes.forEach { scene ->
+                            TextButton(onClick = { chosenScene = scene.sceneId }) {
+                                Text(if (chosenScene == scene.sceneId) "${scene.name} · 已选" else scene.name)
+                            }
+                        }
+                    }
+                    saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving && name.isNotBlank(), onClick = {
+                    if (source == null && initial.editingPackId != null) {
+                        val result = container.updateDatasetMetadata(
+                            initial.editingPackId, name.trim(), approach, initial.lighting, initial.allowGarageInherit
+                        )
+                        if (result != null) onExit() else saveError = "路线保存失败，请重试。"
+                    } else if (source != null) {
+                        saving = true
+                        container.saveDataset(
+                            existingPackId = initial.editingPackId,
+                            datasetName = name.trim(),
+                            videoUri = source,
+                            videoPathHint = source.path.orEmpty().takeIf { source.scheme == "file" } ?: source.toString(),
+                            labels = marks,
+                            approach = approach,
+                            lighting = initial.lighting,
+                            allowGarageInherit = initial.allowGarageInherit,
+                            attachSceneIds = listOfNotNull(chosenScene),
+                            enableSemanticExport = false,
+                            excludedReferenceSignals = exclusions,
+                            routeReferenceSignals = references?.takeIf { it.supportsRouteMatching }?.signals
+                                ?.map { it.key }?.filterNot { it in exclusions }?.toSet()
+                                ?: emptySet<String>().takeIf { source != initial.videoUri || initial.editingPackId == null },
+                            recordedFence = if (initial.editingPackId == null || source != initial.videoUri) {
+                                references?.startLocation?.let { GeoFence(it.latitude, it.longitude, 150.0) }
+                                    ?: GeoFence(0.0, 0.0, 0.0)
+                            } else null
+                        ) { result ->
+                            saving = false
+                            result.onSuccess {
+                                Toast.makeText(context, "路线已保存", Toast.LENGTH_SHORT).show()
+                                onExit()
+                            }.onFailure { saveError = it.message ?: "路线保存失败，请重试。" }
+                        }
+                    }
+                }) { Text(if (saving) "正在保存…" else "保存") }
+            },
+            dismissButton = { TextButton(enabled = !saving, onClick = { showSave = false }) { Text("取消") } }
+        )
+    }
+}
+
+@Composable
+private fun RouteVideoReview(
+    container: AppContainer,
+    uri: Uri,
+    title: String,
+    marks: List<LabelEntry>,
+    references: CaptureReferences?,
+    exclusions: Set<String>,
+    onExclusions: (Set<String>) -> Unit,
+    onMarks: (List<LabelEntry>) -> Unit,
+    onMark: (CommandType, Long) -> Unit,
+    onSave: () -> Unit,
+    referencesReady: Boolean,
+    onSelectVideo: () -> Unit,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    var view by remember(uri) { mutableStateOf<VideoView?>(null) }
+    var player by remember(uri) { mutableStateOf<MediaPlayer?>(null) }
+    var duration by remember(uri) { mutableIntStateOf(0) }
+    var position by remember(uri) { mutableIntStateOf(0) }
+    var dragging by remember { mutableStateOf(false) }
+    var aspect by remember(uri) { mutableFloatStateOf(16f / 9f) }
+    var playing by remember(uri) { mutableStateOf(false) }
+    var rate by remember { mutableFloatStateOf(1f) }
+    var rateMenu by remember { mutableStateOf(false) }
+    var error by remember(uri) { mutableStateOf<String?>(null) }
+    var showTargets by remember { mutableStateOf(false) }
+    var targets by remember(uri) { mutableStateOf(emptyList<YoloDetection>()) }
+    var confirmedFrame by remember(uri) { mutableIntStateOf(-1) }
+    var manageSignals by remember { mutableStateOf(false) }
+
+    fun seek(newPosition: Int) {
+        val target = newPosition.coerceIn(0, duration)
+        position = target
+        view?.seekTo(target)
+    }
+    fun pause() {
+        if (playing) position = view?.currentPosition ?: position
+        view?.pause()
+        playing = false
+    }
+
+    DisposableEffect(view) {
+        val video = view
+        onDispose { video?.stopPlayback() }
+    }
+    LaunchedEffect(playing, view) {
+        while (playing && isActive) {
+            if (!dragging) position = view?.currentPosition ?: position
+            delay(100)
+        }
+    }
+    val sampleAt = if (playing) position / 600 * 600 else position
+    LaunchedEffect(uri, showTargets, sampleAt, dragging, duration) {
+        if (!showTargets || dragging || duration <= 0) return@LaunchedEffect
+        targets = withContext(routeTargetDispatcher) {
+            runCatching {
+                val decoder = MediaMetadataRetriever()
+                try {
+                    decoder.setDataSource(context, uri)
+                    val frameTime = sampleAt.coerceAtMost((duration - 1).coerceAtLeast(0)) * 1_000L
+                    val frame = if (Build.VERSION.SDK_INT >= 27) {
+                        val width = if (aspect >= 1f) 640 else (640 * aspect).toInt().coerceAtLeast(1)
+                        val height = if (aspect >= 1f) (640 / aspect).toInt().coerceAtLeast(1) else 640
+                        decoder.getScaledFrameAtTime(frameTime, MediaMetadataRetriever.OPTION_CLOSEST, width, height)
+                    } else {
+                        decoder.getFrameAtTime(frameTime, MediaMetadataRetriever.OPTION_CLOSEST)
+                    }
+                    frame?.let {
+                        try { detectRouteTargets(it, container.onnxVisualEngine) }
+                        finally { it.recycle() }
+                    }.orEmpty()
+                } finally {
+                    decoder.release()
+                }
+            }.onFailure {
+                AppLogManager.e("RouteReview", "无法检测回放帧", it)
+            }.getOrDefault(emptyList())
+        }
+        confirmedFrame = sampleAt
+    }
+    val targetFrameReady = !dragging && confirmedFrame >= 0 &&
+        abs(position - confirmedFrame) <= if (playing) 700 else 0
+
+    Dialog(
+        onDismissRequest = onExit,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF0C1420)).safeDrawingPadding().padding(horizontal = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onExit) { Text("返回") }
+                Text(title, modifier = Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground)
+                if (references != null) TextButton(onClick = { pause(); manageSignals = true }) { Text("路线参考") }
+                TextButton(onClick = {
+                    showTargets = !showTargets
+                    targets = emptyList()
+                    confirmedFrame = -1
+                }) { Text(when {
+                    !showTargets -> "目标检测"
+                    !targetFrameReady -> "检测中…"
+                    targets.isEmpty() -> "目标检测 · 0"
+                    else -> "目标检测 · ${targets.size}"
+                }) }
+                Button(enabled = duration > 0 && marks.isNotEmpty() && referencesReady, onClick = { pause(); onSave() }) {
+                    Text("保存路线")
+                }
+            }
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
+                    key(uri) {
+                        AndroidView(factory = { ctx ->
+                            VideoView(ctx).apply {
+                                view = this
+                                setOnPreparedListener {
+                                    player = it
+                                    duration = it.duration.coerceAtLeast(0)
+                                    if (it.videoWidth > 0 && it.videoHeight > 0) aspect = it.videoWidth.toFloat() / it.videoHeight
+                                    seekTo(1)
+                                }
+                                setOnCompletionListener { playing = false; position = duration }
+                                setOnErrorListener { _, _, _ ->
+                                    playing = false
+                                    duration = 0
+                                    error = "视频无法播放，请检查原文件。"
+                                    true
+                                }
+                                setVideoURI(uri)
+                            }
+                        }, modifier = Modifier.fillMaxSize())
+                    }
+                    if (showTargets && targetFrameReady) {
+                        RouteTargetOverlay(targets, Modifier.matchParentSize(), aspect)
+                    }
+                    if (references != null) {
+                        ReferenceHud(
+                            references, position.toLong(), exclusions,
+                            Modifier.align(Alignment.TopStart).padding(6.dp)
+                        )
+                    }
+                    error?.let {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(it, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = onSelectVideo) { Text("选择视频") }
+                        }
+                    }
+                }
+                Column(Modifier.width(152.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    listOf(CommandType.LEFT_TURN, CommandType.STRAIGHT, CommandType.RIGHT_TURN).forEach { command ->
+                        OutlinedButton(
+                            enabled = duration > 0,
+                            onClick = {
+                                val time = if (playing) view?.currentPosition ?: position else position
+                                pause()
+                                position = time
+                                onMark(command, time.toLong())
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(command.labelZh) }
+                    }
+                    marks.forEach { mark ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { pause(); seek(((mark.videoSeconds ?: 0.0) * 1_000).roundToInt()) },
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("%.1fs %s".format(mark.videoSeconds ?: 0.0, mark.direction), maxLines = 1) }
+                            TextButton(
+                                onClick = { onMarks(marks - mark) },
+                                contentPadding = PaddingValues(0.dp)
+                            ) { Text("删除", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = duration > 0, onClick = {
+                    if (playing) pause() else {
+                        if (position >= duration) seek(0)
+                        view?.start()
+                        runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(rate) } }
+                        playing = true
+                    }
+                }) { Text(if (playing) "暂停" else "播放") }
+                Box {
+                    TextButton(onClick = { rateMenu = true }) { Text("${rate}×") }
+                    DropdownMenu(expanded = rateMenu, onDismissRequest = { rateMenu = false }) {
+                        listOf(0.25f, 0.5f, 1f).forEach { speed ->
+                            DropdownMenuItem(text = { Text("${speed}×") }, onClick = {
+                                rate = speed
+                                if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(speed) } }
+                                rateMenu = false
+                            })
+                        }
+                    }
+                }
+                Slider(
+                    value = position.toFloat(),
+                    onValueChange = { if (!dragging) pause(); dragging = true; position = it.roundToInt() },
+                    onValueChangeFinished = { seek(position); dragging = false },
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    enabled = duration > 0,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("%.1f / %.1f 秒".format(position / 1_000f, duration / 1_000f), modifier = Modifier.padding(start = 8.dp),
+                    color = MaterialTheme.colorScheme.onBackground)
+            }
+        }
+    }
+
+    if (manageSignals && references != null) {
+        AlertDialog(
+            onDismissRequest = { manageSignals = false },
+            title = { Text("路线参考信号") },
+            text = {
+                Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())) {
+                    if (references.signals.isEmpty()) Text("这段视频没有收到可审校的 Wi-Fi 或蓝牙信号。")
+                    references.signals.forEach { signal ->
+                        val excluded = signal.key in exclusions
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(signal.label, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                onExclusions(if (excluded) exclusions - signal.key else exclusions + signal.key)
+                            }) { Text(if (excluded) "恢复" else "移除") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { manageSignals = false }) { Text("完成") } }
+        )
+    }
+}
+
+@Composable
+private fun ReferenceHud(references: CaptureReferences, time: Long, exclusions: Set<String>, modifier: Modifier) {
+    val gps = references.locationAt(time)
+    val radios = references.radiosAt(time, exclusions)
+    if (!references.gpsEnabled && !references.wifiEnabled && !references.bleEnabled && gps == null && radios.isEmpty()) return
+    Surface(modifier, color = Color.Black.copy(alpha = 0.72f)) {
+        Column(Modifier.padding(7.dp)) {
+            if (references.gpsEnabled || gps != null) {
+                Text(if (gps == null) "GPS 暂无定位" else "GPS %.5f, %.5f".format(gps.latitude, gps.longitude),
+                    color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+            radios.take(3).forEach {
+                Text("${it.label}  ${it.dbm} dBm", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+            if (radios.size > 3) Text("另有 ${radios.size - 3} 个信号", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            if (radios.isEmpty() && (references.wifiEnabled || references.bleEnabled)) {
+                Text("当前无保留的无线观测", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}

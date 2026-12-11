@@ -72,7 +72,7 @@ class SceneDatasetBeaconLinkTest {
         val dir = tempFolder.newFolder("routes")
         val store = RoutePackStore(dir)
 
-        // 1. 设置里新建信标分组并加入信标成员
+        // 1. 旧版手动分组数据仍能读取
         val grp = store.createBeaconGroup("公司B2通道")
         store.updateBeaconGroupMembers(
             groupId = grp.groupId,
@@ -130,5 +130,22 @@ class SceneDatasetBeaconLinkTest {
         assertTrue(store.loadAllPacks().isEmpty())
         val afterDelDs = store.loadAllScenes().first { it.sceneId == scene2.sceneId }
         assertFalse("ds_001" in afterDelDs.datasetIds)
+    }
+
+    @Test
+    fun reviewedRadioSignalsBelongToOneRouteAndEmptyMeansExplicitlyNone() {
+        val store = RoutePackStore(tempFolder.newFolder("routes"))
+        store.savePack(dummyDataset("route_a", "A").copy(
+            routeReferenceSignals = setOf("wifi:one"),
+            excludedReferenceSignals = setOf("ble:two")
+        ))
+        store.savePack(dummyDataset("route_b", "B").copy(routeReferenceSignals = emptySet()))
+        store.savePack(dummyDataset("legacy", "old"))
+
+        val routes = store.loadAllPacks().associateBy { it.packId }
+        assertEquals(setOf("wifi:one"), routes.getValue("route_a").routeReferenceSignals)
+        assertEquals(setOf("ble:two"), routes.getValue("route_a").excludedReferenceSignals)
+        assertEquals(emptySet<String>(), routes.getValue("route_b").routeReferenceSignals)
+        assertEquals(null, routes.getValue("legacy").routeReferenceSignals)
     }
 }

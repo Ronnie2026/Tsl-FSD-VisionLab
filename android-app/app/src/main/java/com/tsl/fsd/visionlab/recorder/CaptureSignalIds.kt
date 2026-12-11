@@ -13,6 +13,7 @@ internal class CaptureSignalIds private constructor(key: ByteArray) {
         init(SecretKeySpec(key, "HmacSHA256"))
     }
 
+    @Synchronized
     fun identify(channel: String, address: String): String =
         mac.doFinal("$channel:${address.uppercase()}".toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }

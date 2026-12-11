@@ -67,7 +67,9 @@ data class OrbRoutePack(
     val videoPath: String = "",
     val labels: List<LabelEntry> = emptyList(),
     val createdAtMs: Long,
-    val semanticJsonPath: String = ""
+    val semanticJsonPath: String = "",
+    val excludedReferenceSignals: Set<String> = emptySet(),
+    val routeReferenceSignals: Set<String>? = null
 ) {
     val logicalRouteKey: String get() = "$routeId::$approach"
 
@@ -393,7 +395,9 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         lens: LensType = LensType.LENS_1X,
         onnxEngine: OnnxVisualEngine? = null,
         enableSemanticExport: Boolean = true,
-        voiceMemos: List<VoiceMemoEntry> = emptyList()
+        voiceMemos: List<VoiceMemoEntry> = emptyList(),
+        excludedReferenceSignals: Set<String>? = null,
+        routeReferenceSignals: Set<String>? = null
     ): Result<OrbRoutePack> = runCatching {
         val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
         require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
@@ -412,47 +416,27 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         try {
             retriever.setDataSource(context, videoUri)
 
-            val firstSec = sorted.first().videoSeconds ?: 0.0
-            if (sorted.size == 1 && firstSec >= 2.0) {
-                val entrySec = (firstSec - 2.0).coerceAtLeast(0.2)
-                val entryBmp = retriever.getFrameAtTime(
-                    (entrySec * 1_000_000.0).toLong(),
-                    MediaMetadataRetriever.OPTION_CLOSEST
-                )
-                if (entryBmp != null) {
-                    val tpl = orbEngine.extractFromBitmap(
-                        bitmap = entryBmp,
-                        id = "${packId}_entry_0",
-                        sequenceIndex = 0,
-                        isTriggerPoint = false,
-                        triggerCommand = CommandType.NONE,
-                        leadTimeMs = 0
-                    )
-                    val dl = if (tpl != null && onnxEngine?.hasAnyVisionModel() == true) {
-                        onnxEngine.extractKeyframeFeatures(entryBmp)
-                    } else {
-                        null
-                    }
-                    if (tpl != null && enableSemanticExport) {
-                        val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(entryBmp, orbEngine, onnxEngine, includeSemanticBoxes = true)
-                        semanticRecords += SemanticKeyframeRecord(
-                            landmarkId = tpl.id,
-                            sequenceIndex = 0,
-                            videoSeconds = entrySec,
+
+            val contextFrames = buildList {
+                sorted.forEachIndexed { i, mark ->
+                    val time = mark.videoSeconds ?: return@forEachIndexed
+                    val previous = sorted.getOrNull(i - 1)?.videoSeconds
+                    if (time >= 0.7 && mark.command != CommandType.NONE.wireName &&
+                        (previous == null || time - previous >= 3.0)
+                    ) {
+                        val leadIn = (time - 2.0).coerceAtLeast(0.1)
+                        add(mark.copy(
+                            videoSeconds = leadIn,
                             command = CommandType.NONE.wireName,
-                            directionZh = CommandType.NONE.labelZh,
-                            purposeNote = sorted.first().landmarkNote,
-                            quality = q,
-                            detections = dets
-                        )
+                            direction = CommandType.NONE.labelZh,
+                            leadTimeMs = 0,
+                            landmarkNote = ""
+                        ))
                     }
-                    entryBmp.recycle()
-                    if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
                 }
             }
-
-            val seqOffset = keyframes.size
-            sorted.forEachIndexed { idx, entry ->
+            (sorted + contextFrames).sortedBy { it.videoSeconds ?: 0.0 }.forEach { entry ->
+                val index = keyframes.size
                 val sec = entry.videoSeconds ?: 0.0
                 val bmp = retriever.getFrameAtTime(
                     (sec * 1_000_000.0).toLong(),
@@ -463,11 +447,11 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         .getOrElse { CommandType.fromLabelZh(entry.direction) }
                     val lmId = entry.landmarkNote.trim()
                         .takeIf { it.isNotEmpty() }
-                        ?: "${cleanName}_lm_${idx + seqOffset}"
+                        ?: "${cleanName}_lm_$index"
                     val tpl = orbEngine.extractFromBitmap(
                         bitmap = bmp,
                         id = lmId,
-                        sequenceIndex = idx + seqOffset,
+                        sequenceIndex = index,
                         isTriggerPoint = cmd != CommandType.NONE,
                         triggerCommand = cmd,
                         leadTimeMs = entry.leadTimeMs
@@ -481,7 +465,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(bmp, orbEngine, onnxEngine, includeSemanticBoxes = true)
                         semanticRecords += SemanticKeyframeRecord(
                             landmarkId = tpl.id,
-                            sequenceIndex = idx + seqOffset,
+                            sequenceIndex = index,
                             videoSeconds = entry.videoSeconds,
                             command = cmd.wireName,
                             directionZh = cmd.labelZh,
@@ -543,7 +527,9 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             videoPath = resolvedVideoPath,
             labels = normalizedLabels,
             createdAtMs = existingPack?.createdAtMs ?: System.currentTimeMillis(),
-            semanticJsonPath = semanticFilePath
+            semanticJsonPath = semanticFilePath,
+            excludedReferenceSignals = excludedReferenceSignals ?: existingPack?.excludedReferenceSignals.orEmpty(),
+            routeReferenceSignals = routeReferenceSignals ?: existingPack?.routeReferenceSignals
         )
         savePack(pack)
         pack
@@ -706,6 +692,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             put("created_at_ms", pack.createdAtMs)
             put("video_path", pack.videoPath)
             put("semantic_json_path", pack.semanticJsonPath)
+            put("excluded_reference_signals", JSONArray(pack.excludedReferenceSignals.sorted()))
+            pack.routeReferenceSignals?.let { put("route_reference_signals", JSONArray(it.sorted())) }
             put("labels", labelsArray)
             put("fence", JSONObject().apply {
                 put("center_lat", pack.fence.centerLat)
@@ -864,7 +852,9 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             videoPath = obj.optString("video_path", ""),
             labels = labels,
             createdAtMs = obj.optLong("created_at_ms", 0L),
-            semanticJsonPath = obj.optString("semantic_json_path", "")
+            semanticJsonPath = obj.optString("semantic_json_path", ""),
+            excludedReferenceSignals = jsonArrayToStringList(obj.optJSONArray("excluded_reference_signals")).toSet(),
+            routeReferenceSignals = obj.optJSONArray("route_reference_signals")?.let { jsonArrayToStringList(it).toSet() }
         )
     }
 

@@ -168,10 +168,17 @@ fun DriveScreen(
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var previewUseCase by remember { mutableStateOf<Preview?>(null) }
+    var analysisUseCase by remember { mutableStateOf<ImageAnalysis?>(null) }
+    val rotation = rememberCameraDisplayRotation()
     var showDebug by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedLens, cameraRef) {
         runCatching { cameraRef?.cameraControl?.setZoomRatio(selectedLens.zoomRatio) }
+    }
+    LaunchedEffect(rotation, previewUseCase, analysisUseCase) {
+        previewUseCase?.targetRotation = rotation
+        analysisUseCase?.targetRotation = rotation
     }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -207,11 +214,14 @@ fun DriveScreen(
                                 runCatching {
                                     val cameraProvider = cameraProviderFuture.get()
                                     cameraProviderRef = cameraProvider
-                                    val preview = Preview.Builder().build().also {
+                                    val targetRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+                                    val preview = Preview.Builder().setTargetRotation(targetRotation).build().also {
                                         it.setSurfaceProvider(previewView.surfaceProvider)
                                     }
                                     val imageAnalysis = ImageAnalysis.Builder()
                                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                        .setTargetRotation(targetRotation)
+                                        .setOutputImageRotationEnabled(true)
                                         .build()
                                     var lastAnalyzeMs = 0L
                                     imageAnalysis.setAnalyzer(analysisExecutor) { image ->
@@ -237,6 +247,8 @@ fun DriveScreen(
                                         imageAnalysis
                                     )
                                     cameraRef = cam
+                                    previewUseCase = preview
+                                    analysisUseCase = imageAnalysis
                                     runCatching { cam.cameraControl.setZoomRatio(selectedLens.zoomRatio) }
                                 }.onFailure { err ->
                                     AppLogManager.e("DriveScreen", "CameraX 检测流绑定失败", err)

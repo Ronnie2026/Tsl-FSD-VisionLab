@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tsl.fsd.visionlab.AppContainer
 import com.tsl.fsd.visionlab.engine.VisionStateMachine
-import com.tsl.fsd.visionlab.recorder.BeaconGroup
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
@@ -66,21 +63,19 @@ import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 fun ScenesScreen(
     container: AppContainer,
     onRecord: (SceneRecord) -> Unit,
+    onEdit: (OrbRoutePack) -> Unit,
     onOpenLibrary: () -> Unit
 ) {
     val context = LocalContext.current
     val scenes by container.scenes.collectAsState()
-    val beaconGroups by container.beaconGroups.collectAsState()
     val datasets by container.orbRoutePacks.collectAsState()
     val gps by container.gpsSnapshot.collectAsState()
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var deleteConfirmScene by remember { mutableStateOf<SceneRecord?>(null) }
-    var beaconPickerScene by remember { mutableStateOf<SceneRecord?>(null) }
     var datasetPickerScene by remember { mutableStateOf<SceneRecord?>(null) }
     var expandedSceneId by remember { mutableStateOf<String?>(null) }
 
-    val groupsById = remember(beaconGroups) { beaconGroups.associateBy { it.groupId } }
     val datasetsById = remember(datasets) { datasets.associateBy { it.packId } }
 
     Column(
@@ -99,6 +94,7 @@ fun ScenesScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("路线", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
             }
+            TextButton(onClick = onOpenLibrary) { Text("路线样本库", maxLines = 1) }
             Button(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 onClick = { showCreateDialog = true }
@@ -125,7 +121,6 @@ fun ScenesScreen(
         }
 
         scenes.forEach { scene ->
-            val boundGroups = scene.beaconGroupIds.mapNotNull { groupsById[it] }
             val boundDatasets = scene.datasetIds.mapNotNull { datasetsById[it] }
 
             Card(
@@ -143,11 +138,11 @@ fun ScenesScreen(
                             Text(scene.name, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                             Text(
                                 text = when {
-                                    boundDatasets.isEmpty() -> "还没有路线样本"
-                                    !scene.enabled -> "${boundDatasets.size} 个样本 · 识别已暂停"
+                                    boundDatasets.isEmpty() -> "还没有路线"
+                                    !scene.enabled -> "${boundDatasets.size} 条走法 · 识别已暂停"
                                     boundDatasets.none { it.enabled && it.keyframes.isNotEmpty() } ->
                                         "${boundDatasets.size} 个样本 · 无启用样本"
-                                    else -> "${boundDatasets.size} 个样本 · 已加入识别"
+                                    else -> "${boundDatasets.size} 条走法 · 已加入场景识别"
                                 },
                                 color = TextSecondary,
                                 fontSize = 12.sp
@@ -157,6 +152,14 @@ fun ScenesScreen(
                             checked = scene.enabled,
                             onCheckedChange = { container.toggleSceneEnabled(scene.sceneId, it) }
                         )
+                    }
+
+                    boundDatasets.forEach { route ->
+                        OutlinedButton(onClick = { onEdit(route) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(route.displayName, maxLines = 1)
+                            Spacer(Modifier.weight(1f))
+                            Text("标注")
+                        }
                     }
 
                     val expanded = expandedSceneId == scene.sceneId
@@ -234,70 +237,6 @@ fun ScenesScreen(
                             }
                         }
 
-                        // 信标分组
-                        HorizontalDivider(color = BorderLine)
-                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(Icons.Default.Sensors, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
-                                    Text("信标分组", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    onClick = { beaconPickerScene = scene }
-                                ) {
-                                    Text(
-                                        text = if (boundGroups.isEmpty()) "+ 关联分组" else "编辑(${boundGroups.size})",
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            if (boundGroups.isEmpty() && scene.indoorFence.isEmpty()) {
-                                Text("未关联信标分组", color = TextSecondary, fontSize = 11.sp)
-                            } else {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    boundGroups.forEach { grp ->
-                                        Surface(
-                                            color = CardDark,
-                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f))
-                                        ) {
-                                            Text(
-                                                text = "${grp.name} (Wi-Fi ${grp.wifiBssids.size} / BLE ${grp.bleAddresses.size})",
-                                                color = AccentCyan,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                    if (!scene.indoorFence.isEmpty()) {
-                                        Surface(
-                                            color = CardDark,
-                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, BorderLine)
-                                        ) {
-                                            Text(
-                                                text = "直绑信标 (Wi-Fi ${scene.indoorFence.wifiBssids.size} / BLE ${scene.indoorFence.bleAddresses.size})",
-                                                color = TextSecondary,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         // 关联数据集
                         HorizontalDivider(color = BorderLine)
                         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -362,9 +301,6 @@ fun ScenesScreen(
                 }
             }
         }
-        OutlinedButton(onClick = onOpenLibrary, modifier = Modifier.fillMaxWidth()) {
-            Text("路线样本库")
-        }
     }
 
     if (showCreateDialog) {
@@ -381,7 +317,7 @@ fun ScenesScreen(
         AlertDialog(
             onDismissRequest = { deleteConfirmScene = null },
             title = { Text("删除场景「${target.name}」？") },
-            text = { Text("仅删除该场景及其关联关系，已在「数据集」和「设置」保存的视频数据集与信标分组不会被删除。") },
+            text = { Text("删除场景会取消与路线的关联。原有录像及样本仍可从「路线样本库」打开。") },
             confirmButton = {
                 TextButton(onClick = {
                     container.deleteScene(target.sceneId)
@@ -394,18 +330,6 @@ fun ScenesScreen(
                 TextButton(onClick = { deleteConfirmScene = null }) {
                     Text("取消")
                 }
-            }
-        )
-    }
-
-    beaconPickerScene?.let { targetScene ->
-        SceneBeaconGroupPickerDialog(
-            scene = targetScene,
-            allGroups = beaconGroups,
-            onDismiss = { beaconPickerScene = null },
-            onConfirm = { selectedIds ->
-                container.updateSceneBeaconGroups(targetScene.sceneId, selectedIds)
-                beaconPickerScene = null
             }
         )
     }
@@ -455,70 +379,6 @@ private fun CreateSceneDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit)
 }
 
 @Composable
-private fun SceneBeaconGroupPickerDialog(
-    scene: SceneRecord,
-    allGroups: List<BeaconGroup>,
-    onDismiss: () -> Unit,
-    onConfirm: (List<String>) -> Unit
-) {
-    var selectedIds by remember(scene.sceneId) { mutableStateOf(scene.beaconGroupIds.toSet()) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("关联信标分组 · ${scene.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
-        text = {
-            if (allGroups.isEmpty()) {
-                Text(
-                    "暂无可用信标分组。请先前往底部「设置」页搜索周边 Wi-Fi/蓝牙信标并新建分组。",
-                    color = WarnAmber,
-                    fontSize = 12.sp
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    allGroups.forEach { grp ->
-                        val checked = grp.groupId in selectedIds
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedIds = if (checked) selectedIds - grp.groupId else selectedIds + grp.groupId
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = {
-                                    selectedIds = if (it) selectedIds + grp.groupId else selectedIds - grp.groupId
-                                }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(grp.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text("Wi-Fi ${grp.wifiBssids.size} 个 · BLE ${grp.bleAddresses.size} 个", color = TextSecondary, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(selectedIds.toList()) }) {
-                Text("保存关联")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
-
-@Composable
 private fun SceneDatasetPickerDialog(
     scene: SceneRecord,
     allDatasets: List<OrbRoutePack>,
@@ -528,11 +388,11 @@ private fun SceneDatasetPickerDialog(
     var selectedIds by remember(scene.sceneId) { mutableStateOf(scene.datasetIds.toSet()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("加入标定数据集 · ${scene.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        title = { Text("加入路线样本 · ${scene.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
         text = {
             if (allDatasets.isEmpty()) {
                 Text(
-                    "暂无已保存的数据集。请先前往底部「数据集」页新建名称、录制并标定视频后保存。",
+                    "暂无已保存的路线样本。请先在场景里录制并标注一条路线。",
                     color = WarnAmber,
                     fontSize = 12.sp
                 )

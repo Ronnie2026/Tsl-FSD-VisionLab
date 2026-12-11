@@ -1,8 +1,5 @@
 package com.tsl.fsd.visionlab.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,31 +15,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -63,15 +49,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
 import com.tsl.fsd.visionlab.logging.AppLogManager
-import com.tsl.fsd.visionlab.model.BeaconType
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoState
-import com.tsl.fsd.visionlab.recorder.BeaconGroup
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
-import com.tsl.fsd.visionlab.ui.theme.AccentGreenBg
 import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
 import com.tsl.fsd.visionlab.ui.theme.CardElevated
@@ -79,7 +61,6 @@ import com.tsl.fsd.visionlab.ui.theme.DangerRed
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.WarnAmber
-import com.tsl.fsd.visionlab.ui.theme.WarnAmberBg
 import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -92,8 +73,6 @@ fun GatewayScreen(container: AppContainer) {
     val wsState by container.wsState.collectAsState()
     val lens by container.selectedLens.collectAsState()
     val selfCheckResults by container.selfCheckResults.collectAsState()
-    val beaconGroups by container.beaconGroups.collectAsState()
-    val indoorScan by container.indoorScanSnapshot.collectAsState()
     val onnxStatuses by container.onnxModelStatuses.collectAsState()
 
     var pendingImportModelKind by remember { mutableStateOf<OnnxModelKind?>(null) }
@@ -118,26 +97,6 @@ fun GatewayScreen(container: AppContainer) {
     var expandAdvancedDlModels by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
     val crashCount = remember(showLogDialog) { AppLogManager.crashLogCount() }
-
-    // 信标搜索与分组状态
-    var newGroupName by remember { mutableStateOf("") }
-    var beaconFilter by remember { mutableStateOf("") }
-    var activeGroupId by remember(beaconGroups) {
-        mutableStateOf(beaconGroups.firstOrNull()?.groupId ?: "")
-    }
-    if (beaconGroups.isNotEmpty() && beaconGroups.none { it.groupId == activeGroupId }) {
-        activeGroupId = beaconGroups.first().groupId
-    }
-    val activeGroup = beaconGroups.firstOrNull { it.groupId == activeGroupId }
-    var renameTargetGroup by remember { mutableStateOf<BeaconGroup?>(null) }
-    var deleteTargetGroup by remember { mutableStateOf<BeaconGroup?>(null) }
-
-    val sensorPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        container.startAllSensors()
-        Toast.makeText(context, "已刷新定位与信标扫描", Toast.LENGTH_SHORT).show()
-    }
 
     val allActivationEnabled = cfg.gpsFenceActivationVoiceEnabled &&
         cfg.garageInheritActivationVoiceEnabled &&
@@ -182,8 +141,8 @@ fun GatewayScreen(container: AppContainer) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("激活语音提醒（4 类场景总开关）", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("进入围栏、地库、信标、视觉锁定时提醒", color = TextSecondary, fontSize = 11.sp)
+                        Text("激活语音提醒", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("进入围栏、地库或锁定场景时提醒", color = TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
                         checked = allActivationEnabled,
@@ -201,7 +160,7 @@ fun GatewayScreen(container: AppContainer) {
                 }
 
                 Text(
-                    text = if (expandActivationDetails) "▾ 收起激活语音明细" else "▸ 分别设置 4 项激活语音与试听",
+                    text = if (expandActivationDetails) "▾ 收起激活语音明细" else "▸ 设置激活语音与试听",
                     color = AccentCyan,
                     fontSize = 12.sp,
                     modifier = Modifier.clickable { expandActivationDetails = !expandActivationDetails }
@@ -221,13 +180,6 @@ fun GatewayScreen(container: AppContainer) {
                         onPreview = { container.dispatcher.speakActivationNotice("TEST", "已进入地库，切换视觉续接") }
                     ) { on ->
                         container.dispatcher.updateConfig { it.copy(garageInheritActivationVoiceEnabled = on) }
-                    }
-                    ActivationToggleRow(
-                        title = "室内 Wi-Fi/BLE 信标激活",
-                        checked = cfg.indoorBeaconActivationVoiceEnabled,
-                        onPreview = { container.dispatcher.speakActivationNotice("TEST", "已通过室内信标激活视觉导航") }
-                    ) { on ->
-                        container.dispatcher.updateConfig { it.copy(indoorBeaconActivationVoiceEnabled = on) }
                     }
                     ActivationToggleRow(
                         title = "纯视觉场景锁定",
@@ -364,283 +316,6 @@ fun GatewayScreen(container: AppContainer) {
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
-                    }
-                }
-            }
-        }
-
-        // 2. 信标搜索与分组管理
-        Card(
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, BorderLine),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("信标分组", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                        Text("先建信标分组并搜索加入周边 Wi-Fi/BLE，再到「场景」中关联", color = TextSecondary, fontSize = 11.sp)
-                    }
-                    OutlinedButton(
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        onClick = {
-                            val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                            val hasBle = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
-                            if (hasLoc && hasBle) {
-                                container.startAllSensors()
-                                Toast.makeText(context, "已触发信标扫描刷新", Toast.LENGTH_SHORT).show()
-                            } else {
-                                val perms = mutableListOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    perms += Manifest.permission.BLUETOOTH_SCAN
-                                    perms += Manifest.permission.BLUETOOTH_CONNECT
-                                }
-                                sensorPermLauncher.launch(perms.toTypedArray())
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("搜索信标", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-
-                // 新建分组
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = newGroupName,
-                        onValueChange = { newGroupName = it },
-                        label = { Text("新建信标分组名（如：公司B2）") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        enabled = newGroupName.trim().isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .height(50.dp),
-                        onClick = {
-                            val created = container.createBeaconGroup(newGroupName.trim())
-                            activeGroupId = created.groupId
-                            newGroupName = ""
-                            Toast.makeText(context, "已新建分组「${created.name}」", Toast.LENGTH_SHORT).show()
-                        }
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("新建", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-
-                // 已有分组选择
-                if (beaconGroups.isNotEmpty()) {
-                    Text("选择目标分组（共 ${beaconGroups.size} 个）：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        beaconGroups.forEach { grp ->
-                            FilterChip(
-                                selected = grp.groupId == activeGroupId,
-                                onClick = { activeGroupId = grp.groupId },
-                                label = { Text("${grp.name} (${grp.totalCount})", fontSize = 12.sp) }
-                            )
-                        }
-                    }
-                } else {
-                    Text("暂无信标分组，请先输入名称创建一个分组。", color = WarnAmber, fontSize = 11.sp)
-                }
-
-                // 当前选中分组详情与成员管理
-                if (activeGroup != null) {
-                    Surface(
-                        color = CardElevated,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, BorderLine),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "当前分组：${activeGroup.name} (Wi-Fi ${activeGroup.wifiBssids.size} / BLE ${activeGroup.bleAddresses.size})",
-                                    color = AccentCyan,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = { renameTargetGroup = activeGroup }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "重命名", tint = AccentCyan)
-                                }
-                                IconButton(onClick = { deleteTargetGroup = activeGroup }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "删除分组", tint = DangerRed)
-                                }
-                            }
-                            if (activeGroup.totalCount == 0) {
-                                Text("该分组暂无信标成员，请从下方扫描结果点「加入」。", color = TextSecondary, fontSize = 11.sp)
-                            } else {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    activeGroup.wifiBssids.forEach { mac ->
-                                        Surface(
-                                            color = CardDark,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, BorderLine),
-                                            modifier = Modifier.clickable {
-                                                container.removeBeaconFromGroup(activeGroup.groupId, mac, isWifi = true)
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text("Wi-Fi $mac", color = TextPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                                Icon(Icons.Default.Close, contentDescription = "移除", tint = DangerRed)
-                                            }
-                                        }
-                                    }
-                                    activeGroup.bleAddresses.forEach { mac ->
-                                        Surface(
-                                            color = CardDark,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, BorderLine),
-                                            modifier = Modifier.clickable {
-                                                container.removeBeaconFromGroup(activeGroup.groupId, mac, isWifi = false)
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text("BLE $mac", color = TextPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                                                Icon(Icons.Default.Close, contentDescription = "移除", tint = DangerRed)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 周边扫描到的信标列表
-                val scannedAll = remember(indoorScan, beaconFilter) {
-                    val kw = beaconFilter.trim()
-                    (indoorScan.wifiList + indoorScan.bleList)
-                        .filter { sig ->
-                            kw.isEmpty() ||
-                                sig.name.contains(kw, ignoreCase = true) ||
-                                sig.id.contains(kw, ignoreCase = true)
-                        }
-                        .sortedByDescending { it.rssiDbm }
-                }
-                OutlinedTextField(
-                    value = beaconFilter,
-                    onValueChange = { beaconFilter = it },
-                    label = { Text("过滤信标名称或 MAC（如：B2 / C0:3B）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "周边扫描结果：Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${indoorScan.status})",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                    if (activeGroup != null && scannedAll.isNotEmpty()) {
-                        OutlinedButton(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            onClick = {
-                                val top3 = scannedAll.take(3)
-                                val wifiSet = top3.filter { it.type == BeaconType.WIFI }.map { it.id }.toSet()
-                                val bleSet = top3.filter { it.type == BeaconType.BLE }.map { it.id }.toSet()
-                                container.addBeaconsToGroup(activeGroup.groupId, wifiSet, bleSet)
-                                Toast.makeText(context, "已将前 ${top3.size} 个强信号加入「${activeGroup.name}」", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("一键将前 3 个强信号加入「${activeGroup.name}」", fontSize = 11.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-
-                if (scannedAll.isEmpty()) {
-                    Text("暂未扫到匹配的 Wi-Fi 或 BLE 信号，请点击右上角「搜索信标」或清空过滤词。", color = TextSecondary, fontSize = 11.sp)
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        scannedAll.take(20).forEach { sig ->
-                            val cleanId = sig.id.trim().uppercase()
-                            val alreadyIn = activeGroup != null && (
-                                (sig.type == BeaconType.WIFI && cleanId in activeGroup.wifiBssids) ||
-                                    (sig.type == BeaconType.BLE && cleanId in activeGroup.bleAddresses)
-                                )
-                            Surface(
-                                color = CardElevated,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, BorderLine),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "[${sig.type.name}] ${sig.name} (${sig.rssiDbm} dBm)",
-                                            color = TextPrimary,
-                                            fontSize = 12.sp
-                                        )
-                                        Text(
-                                            text = cleanId,
-                                            color = TextSecondary,
-                                            fontSize = 10.sp,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-                                    if (activeGroup != null) {
-                                        OutlinedButton(
-                                            enabled = !alreadyIn,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            onClick = {
-                                                if (sig.type == BeaconType.WIFI) {
-                                                    container.addBeaconsToGroup(activeGroup.groupId, setOf(cleanId), emptySet())
-                                                } else {
-                                                    container.addBeaconsToGroup(activeGroup.groupId, emptySet(), setOf(cleanId))
-                                                }
-                                            }
-                                        ) {
-                                            Text(
-                                                text = if (alreadyIn) "已在组内" else "+ 加入",
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -861,57 +536,6 @@ fun GatewayScreen(container: AppContainer) {
                 }
             }
         }
-    }
-
-    renameTargetGroup?.let { target ->
-        var editedName by remember(target.groupId) { mutableStateOf(target.name) }
-        AlertDialog(
-            onDismissRequest = { renameTargetGroup = null },
-            title = { Text("重命名信标分组") },
-            text = {
-                OutlinedTextField(
-                    value = editedName,
-                    onValueChange = { editedName = it },
-                    label = { Text("分组名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = editedName.trim().isNotEmpty(), onClick = {
-                    container.renameBeaconGroup(target.groupId, editedName.trim())
-                    renameTargetGroup = null
-                }) {
-                    Text("保存")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetGroup = null }) {
-                    Text("取消")
-                }
-            }
-        )
-    }
-
-    deleteTargetGroup?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTargetGroup = null },
-            title = { Text("删除信标分组「${target.name}」？") },
-            text = { Text("删除后将同步解除各场景对该分组的引用。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    container.deleteBeaconGroup(target.groupId)
-                    deleteTargetGroup = null
-                }) {
-                    Text("确认删除", color = DangerRed)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTargetGroup = null }) {
-                    Text("取消")
-                }
-            }
-        )
     }
 
     if (showLogDialog) {

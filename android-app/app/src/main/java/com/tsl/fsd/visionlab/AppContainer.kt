@@ -31,6 +31,7 @@ import com.tsl.fsd.visionlab.model.RouteDefinition
 import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.model.SessionInfo
 import com.tsl.fsd.visionlab.recorder.BeaconGroup
+import com.tsl.fsd.visionlab.recorder.CaptureSignalIds
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.RoutePackStore
 import com.tsl.fsd.visionlab.recorder.SceneRecord
@@ -95,7 +96,9 @@ class AppContainer(context: Context) {
     val orbRoutePacks: StateFlow<List<OrbRoutePack>> = _orbRoutePacks.asStateFlow()
 
     private val _beaconGroups = MutableStateFlow<List<BeaconGroup>>(routePackStore.loadAllBeaconGroups())
-    val beaconGroups: StateFlow<List<BeaconGroup>> = _beaconGroups.asStateFlow()
+    private val captureSignalIds by lazy { runCatching { CaptureSignalIds.load(appContext.noBackupFilesDir) }.getOrNull() }
+    private var lastRawReferenceScan: IndoorScanSnapshot? = null
+    private var lastReferenceScan: IndoorScanSnapshot = IndoorScanSnapshot()
 
     private val _scenes = MutableStateFlow<List<SceneRecord>>(routePackStore.loadAllScenes())
     val scenes: StateFlow<List<SceneRecord>> = _scenes.asStateFlow()
@@ -109,7 +112,7 @@ class AppContainer(context: Context) {
     private val _lastMatchedPackLabel = MutableStateFlow<String?>("等待激活识别")
     val lastMatchedPackLabel: StateFlow<String?> = _lastMatchedPackLabel.asStateFlow()
 
-    private val _lastOrbStats = MutableStateFlow("视频检测已就绪，请先在「场景」关联信标分组与数据集")
+    private val _lastOrbStats = MutableStateFlow("识别已就绪，请先在「路线」录制并标注")
     val lastOrbStats: StateFlow<String> = _lastOrbStats.asStateFlow()
 
     private val _indoorVisualTestMode = MutableStateFlow(false)
@@ -209,13 +212,6 @@ class AppContainer(context: Context) {
         AppLogManager.i("AppContainer", "场景状态切换: $sceneId -> enabled=$enabled")
     }
 
-    fun updateSceneBeaconGroups(sceneId: String, groupIds: List<String>) {
-        routePackStore.setSceneBeaconGroups(sceneId, groupIds)
-        _scenes.value = routePackStore.loadAllScenes()
-        stateMachine.resetSession()
-        AppLogManager.i("AppContainer", "场景 $sceneId 关联信标分组: ${groupIds.size} 组")
-    }
-
     fun updateSceneDatasets(sceneId: String, datasetIds: List<String>) {
         routePackStore.setSceneDatasets(sceneId, datasetIds)
         _scenes.value = routePackStore.loadAllScenes()
@@ -254,48 +250,6 @@ class AppContainer(context: Context) {
         AppLogManager.i("AppContainer", "已删除场景: $sceneId")
     }
 
-    // -------------------- 信标分组 CRUD --------------------
-
-    fun createBeaconGroup(name: String): BeaconGroup {
-        val created = routePackStore.createBeaconGroup(name)
-        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
-        AppLogManager.i("AppContainer", "新建信标分组: ${created.name} (${created.groupId})")
-        return created
-    }
-
-    fun renameBeaconGroup(groupId: String, newName: String) {
-        routePackStore.renameBeaconGroup(groupId, newName)
-        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
-    }
-
-    fun addBeaconsToGroup(groupId: String, wifiIds: Set<String>, bleIds: Set<String>) {
-        val target = _beaconGroups.value.firstOrNull { it.groupId == groupId } ?: return
-        val nextWifi = target.wifiBssids + wifiIds.map { it.trim().uppercase() }.filter { it.isNotEmpty() }
-        val nextBle = target.bleAddresses + bleIds.map { it.trim().uppercase() }.filter { it.isNotEmpty() }
-        routePackStore.updateBeaconGroupMembers(groupId, nextWifi, nextBle)
-        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
-        stateMachine.resetSession()
-        AppLogManager.i("AppContainer", "分组 ${target.name} 加入信标: Wi-Fi=${nextWifi.size}, BLE=${nextBle.size}")
-    }
-
-    fun removeBeaconFromGroup(groupId: String, beaconId: String, isWifi: Boolean) {
-        val target = _beaconGroups.value.firstOrNull { it.groupId == groupId } ?: return
-        val cleanId = beaconId.trim().uppercase()
-        val nextWifi = if (isWifi) target.wifiBssids - cleanId else target.wifiBssids
-        val nextBle = if (!isWifi) target.bleAddresses - cleanId else target.bleAddresses
-        routePackStore.updateBeaconGroupMembers(groupId, nextWifi, nextBle)
-        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
-        stateMachine.resetSession()
-    }
-
-    fun deleteBeaconGroup(groupId: String) {
-        routePackStore.deleteBeaconGroup(groupId)
-        _beaconGroups.value = routePackStore.loadAllBeaconGroups()
-        _scenes.value = routePackStore.loadAllScenes()
-        stateMachine.resetSession()
-        AppLogManager.i("AppContainer", "已删除信标分组: $groupId")
-    }
-
     // -------------------- 数据集录制与标定 CRUD --------------------
 
     fun createDatasetVideoOutputFile(datasetName: String): File {
@@ -319,12 +273,15 @@ class AppContainer(context: Context) {
         attachSceneIds: List<String> = emptyList(),
         enableSemanticExport: Boolean = true,
         voiceMemos: List<VoiceMemoEntry> = emptyList(),
+        excludedReferenceSignals: Set<String> = emptySet(),
+        routeReferenceSignals: Set<String>? = null,
+        recordedFence: GeoFence? = null,
         onComplete: (Result<OrbRoutePack>) -> Unit
     ) {
         ioScope.launch {
             val gps = gpsSnapshot.value
             val existing = existingPackId?.let { id -> _orbRoutePacks.value.firstOrNull { it.packId == id } }
-            val fence = existing?.fence ?: if (gps.isFresh()) {
+            val fence = recordedFence ?: existing?.fence ?: if (gps.isFresh()) {
                 GeoFence(gps.lat, gps.lon, 150.0)
             } else {
                 GeoFence(0.0, 0.0, 0.0)
@@ -344,7 +301,9 @@ class AppContainer(context: Context) {
                 lens = _selectedLens.value,
                 onnxEngine = onnxVisualEngine,
                 enableSemanticExport = enableSemanticExport,
-                voiceMemos = voiceMemos
+                voiceMemos = voiceMemos,
+                excludedReferenceSignals = excludedReferenceSignals,
+                routeReferenceSignals = routeReferenceSignals
             )
             result.onSuccess { pack ->
                 if (attachSceneIds.isNotEmpty()) {
@@ -583,7 +542,7 @@ class AppContainer(context: Context) {
             val indoorFence: IndoorBeaconFence,
             val effectiveGeoFence: GeoFence
         ) {
-            val logicalKey: String get() = "${scene.sceneId}::${pack.approach.trim()}"
+            val logicalKey: String get() = "${scene.sceneId}::${pack.packId}"
         }
 
         val sceneBoundCandidates = activeScenes.flatMap { scene ->
@@ -606,9 +565,25 @@ class AppContainer(context: Context) {
         if (sceneBoundCandidates.isNotEmpty() && orbEngine.init()) {
             _orbReady.value = true
             val scanSnap = indoorScanSnapshot.value
+            val referenceScan = if (sceneBoundCandidates.any { !it.pack.routeReferenceSignals.isNullOrEmpty() }) {
+                referenceScan(scanSnap)
+            } else IndoorScanSnapshot()
             val beaconScores = sceneBoundCandidates.associate { item ->
                 val key = "${item.scene.sceneId}::${item.pack.packId}"
-                key to IndoorBeaconMatcher.evaluateFence(item.indoorFence, scanSnap)
+                val references = item.pack.routeReferenceSignals
+                val match = if (references == null) {
+                    IndoorBeaconMatcher.evaluateFence(item.indoorFence, scanSnap)
+                } else {
+                    IndoorBeaconMatcher.evaluateFence(
+                        IndoorBeaconFence(
+                            wifiBssids = references.filter { it.startsWith("wifi:") }.map { it.substringAfter(':') }.toSet(),
+                            bleAddresses = references.filter { it.startsWith("ble:") }.map { it.substringAfter(':') }.toSet(),
+                            minRssiDbm = -88
+                        ),
+                        referenceScan
+                    )
+                }
+                key to match
             }
             val bestScoreHit = beaconScores.values.filter { it.matched }.maxByOrNull { it.totalScore }
             _matchedIndoorBeaconText.value = bestScoreHit?.summary
@@ -636,7 +611,7 @@ class AppContainer(context: Context) {
                     suppressReason = if (gpsEffectiveValid) "out_of_fence" else "gps_lost_unverified"
                 )
                 updateDecisionAndNotifyActivation(out, now)
-                _lastOrbStats.value = "OpenCV ORB | 围栏与关联信标分组均未命中，等待接近场景"
+                _lastOrbStats.value = "OpenCV ORB | 等待接近已录制场景"
                 return
             }
 
@@ -778,6 +753,19 @@ class AppContainer(context: Context) {
             "已有 ${_orbRoutePacks.value.size} 个路线样本，请检查场景关联、启用状态和镜头"
         }
         updateDecisionAndNotifyActivation(out, now)
+    }
+
+    @Synchronized
+    private fun referenceScan(snapshot: IndoorScanSnapshot): IndoorScanSnapshot {
+        val ids = captureSignalIds ?: return IndoorScanSnapshot()
+        if (lastRawReferenceScan !== snapshot) {
+            lastReferenceScan = snapshot.copy(
+                wifiList = snapshot.wifiList.map { it.copy(id = ids.identify("wifi", it.id)) },
+                bleList = snapshot.bleList.map { it.copy(id = ids.identify("ble", it.id)) }
+            )
+            lastRawReferenceScan = snapshot
+        }
+        return lastReferenceScan
     }
 
     private fun updateDecisionAndNotifyActivation(newOut: DecisionOutput, nowMs: Long) {

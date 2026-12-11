@@ -68,6 +68,7 @@ import com.tsl.fsd.visionlab.ui.GatewayScreen
 import com.tsl.fsd.visionlab.ui.HelpDialog
 import com.tsl.fsd.visionlab.ui.ScenesScreen
 import com.tsl.fsd.visionlab.recorder.SceneRecord
+import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.BgDark
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
@@ -156,17 +157,20 @@ private fun VisionLabApp(container: AppContainer) {
 @Composable
 private fun RoutesWorkspace(container: AppContainer) {
     var recordingScene by remember { mutableStateOf<SceneRecord?>(null) }
+    var editingPack by remember { mutableStateOf<OrbRoutePack?>(null) }
     var showLibrary by rememberSaveable { mutableStateOf(false) }
     val scene = recordingScene
-    if (scene != null || showLibrary) {
-        DatasetsScreen(container, recordingScene = scene, onExit = {
+    if (scene != null || editingPack != null || showLibrary) {
+        DatasetsScreen(container, recordingScene = scene, editingPack = editingPack, onExit = {
             recordingScene = null
+            editingPack = null
             showLibrary = false
         })
     } else {
         ScenesScreen(
             container,
             onRecord = { recordingScene = it },
+            onEdit = { editingPack = it },
             onOpenLibrary = { showLibrary = true }
         )
     }
