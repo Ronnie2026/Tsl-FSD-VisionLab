@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="data:,">
   <title>Tsl-FSD-VisionLab · PC 端视频标注与局域网同步工作台</title>
   <style>
     :root {
@@ -18,19 +19,34 @@
     .tab-btn { padding: 10px 18px; border-radius: 10px 10px 0 0; border: 1px solid var(--line); border-bottom: 0; background: #111824; color: var(--sub); font-weight: 600; cursor: pointer; }
     .tab-btn.active { background: var(--card); color: var(--accent); border-color: #468a7f; }
     main { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; max-width: 1320px; margin: 0 auto 24px; padding: 0 18px 40px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
     .card.left-card { border-top-left-radius: 0; }
     .card h2 { margin: 0 0 10px; font-size: 15px; color: var(--accent); }
-    video { width: 100%; aspect-ratio: 16/9; background: #070b11; border-radius: 8px; border: 1px solid var(--line); }
+    .replay-screen { position: relative; overflow: hidden; background: #070b11; border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
+    video { display: block; width: 100%; aspect-ratio: 16/9; object-fit: contain; }
+    video:not([src]) { visibility: hidden; }
+    .replay-empty { display: none; position: absolute; inset: 0; place-items: center; color: var(--sub); pointer-events: none; }
+    video:not([src]) ~ .replay-empty { display: grid; }
+    .replay-screen:fullscreen { display: grid; place-items: center; }
+    .replay-screen:fullscreen video { height: 100vh; aspect-ratio: auto; }
+    .detection-layer { position: absolute; pointer-events: none; overflow: hidden; }
+    .target-box { position: absolute; border: 2px solid var(--accent); border-radius: 3px; }
+    .target-box span { position: absolute; left: 0; top: 0; padding: 1px 5px; color: #061c1a; background: var(--accent); font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .frame-info { min-height: 44px; margin-top: 8px; padding: 8px 10px; background: #101721; border-radius: 7px; overflow-wrap: anywhere; }
+    #frameSubtitle { color: var(--sub); }
+    #speechCandidates { max-height: 130px; overflow: auto; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
     input, select, button { font: inherit; color: var(--fg); background: var(--card2); border: 1px solid #41546c; border-radius: 7px; padding: 7px 10px; }
     button { cursor: pointer; }
+    :disabled { opacity: 0.55; cursor: default; }
     button.primary { background: #214e46; border-color: #54a395; color: #eafffa; font-weight: 600; }
     button.danger { background: #3a1d22; border-color: #a94c57; color: var(--danger); padding: 4px 8px; font-size: 12px; }
     .chip { background: var(--card2); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; }
     .chip.active { border-color: var(--accent); color: var(--accent); background: #153432; }
     .list { max-height: 290px; overflow: auto; margin-top: 10px; display: grid; gap: 6px; }
     .item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); font-size: 12px; gap: 8px; }
+    .item button.label-jump { border: 0; padding: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
+    .item button.label-jump:hover { color: var(--accent); }
     .review-table { display: grid; gap: 8px; margin-top: 12px; max-height: 460px; overflow: auto; }
     .review-row { display: grid; grid-template-columns: 72px 105px 1fr auto; gap: 8px; align-items: center; padding: 9px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); }
     .time-pill { background: #133230; color: var(--accent); border: 1px solid #3c786e; border-radius: 6px; padding: 4px 6px; font-size: 12px; text-align: center; cursor: pointer; }
@@ -38,7 +54,8 @@
     .qr-box img { width: 164px; height: 164px; border-radius: 8px; background: #fff; padding: 4px; }
     .mono { font-family: ui-monospace, monospace; font-size: 12px; color: var(--warn); word-break: break-all; }
     .sub { color: var(--sub); font-size: 12px; }
-    .hidden { display: none !important; }
+    a { color: var(--accent); }
+    .hidden, [hidden] { display: none !important; }
     @media (max-width: 960px) { main { grid-template-columns: 1fr; } .review-row { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -64,9 +81,29 @@
         <label>选择本地视频（.mp4 / .mov）<input id="videoFile" type="file" accept="video/*"></label>
       </div>
       <div class="sub" style="margin-top:6px">快捷键：<b>A</b>=左转 · <b>D</b>=右转 · <b>W</b>=直行 · <b>S</b>=不提示 · <b>Space</b>=播放/暂停</div>
-      <div style="margin-top:10px">
-        <video id="video" controls></video>
+      <div class="replay-screen" id="replayScreen">
+        <video id="video" controls controlslist="nofullscreen" playsinline></video>
+        <div class="detection-layer" id="detectionLayer" aria-hidden="true"></div>
+        <div class="replay-empty">选择本地视频开始回放</div>
       </div>
+      <div class="row">
+        <label><input id="enableDetection" type="checkbox" disabled> 显示目标框</label>
+        <select id="detectModel" aria-label="识别模型" disabled>
+          <option value="coco">道路目标 · COCO</option>
+          <option value="tt100k">中国交通标志 · TT100K</option>
+        </select>
+        <button id="expandReplay" type="button" disabled>全屏</button>
+        <span class="sub" id="detectionStatus" role="status">请先加载视频</span>
+      </div>
+      <div class="frame-info">
+        <div id="frameMark">加载视频后显示当前时间点标注</div>
+        <div id="frameSubtitle" hidden></div>
+      </div>
+      <div class="row">
+        <label>导入离线转写<input id="transcriptFile" type="file" accept=".json,application/json" disabled></label>
+        <span id="transcriptStatus" class="sub" role="status"></span>
+      </div>
+      <div class="row" id="speechCandidates" aria-label="口令候选" hidden></div>
       <div class="row">
         <input id="routeId" value="home_east" placeholder="场景 ID (如 home_east)">
         <input id="approach" value="南向北" placeholder="来向 (如 南向北)">
@@ -108,13 +145,14 @@
     <section class="card">
       <h2>2. 候选清单与发布给手机 App</h2>
       <div class="row">
-        <button class="primary" id="publishBtn">发布到局域网供手机扫码</button>
+        <button class="primary" id="publishBtn" disabled>发布到局域网供手机扫码</button>
         <button id="downloadBtn">导出本地 JSON</button>
         <button class="danger" id="clearBtn">清空</button>
       </div>
-      <div class="sub" id="statusMsg" style="margin-top:8px">当前共 0 条标注；也可先点「发布」同步示例预标注。</div>
+      <div class="sub" id="statusMsg" role="status" style="margin-top:8px">当前共 0 条标注。</div>
+      <p id="localModeHelp" class="sub" hidden>当前可在本地播放、标注并导出 JSON。目标识别和手机扫码需使用 <a href="http://127.0.0.1:8765" target="_blank" rel="noopener">本机工作台</a>。</p>
 
-      <div class="qr-box">
+      <div class="qr-box" id="qrBox" hidden>
         <img id="qrImg" alt="局域网同步二维码">
         <div>
           <div style="font-weight:600;color:var(--accent)">手机扫码导入（无需数据线）</div>
@@ -129,15 +167,298 @@
   </main>
 
   <script>
+    function initReplay(video, el, detectionUnavailable) {
+      const FRAME_INTERVAL = 0.35;
+      const MAX_OVERLAY_AGE = 0.7;
+      const screen = el('replayScreen');
+      const layer = el('detectionLayer');
+      const toggle = el('enableDetection');
+      const model = el('detectModel');
+      const status = el('detectionStatus');
+      const expand = el('expandReplay');
+      const transcriptFile = el('transcriptFile');
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 640;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      let labels = [];
+      let labelsVisible = false;
+      let selectedMark = null;
+      let subtitles = [];
+      let sourceVersion = 0;
+      let transcriptVersion = 0;
+      let frameVersion = 0;
+      let running = false;
+      let pending = false;
+      let sampledAt = -Infinity;
+      let renderedAt = -Infinity;
+
+      function updateBounds() {
+        const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+        const width = video.videoWidth * scale || 0;
+        const height = video.videoHeight * scale || 0;
+        Object.assign(layer.style, {
+          width: width + 'px',
+          height: height + 'px',
+          left: video.offsetLeft + (video.clientWidth - width) / 2 + 'px',
+          top: video.offsetTop + (video.clientHeight - height) / 2 + 'px',
+        });
+      }
+
+      function renderNotes() {
+        const time = video.currentTime;
+        const mark = labelsVisible && (selectedMark && Math.abs(time - selectedMark.videoSeconds) <= 1
+          ? selectedMark : labels
+          .filter(item => Number.isFinite(item.videoSeconds) && Math.abs(time - item.videoSeconds) <= 1)
+          .reduce((nearest, item) => !nearest || Math.abs(time - item.videoSeconds) < Math.abs(time - nearest.videoSeconds)
+            ? item : nearest, null));
+        el('frameMark').textContent = video.readyState < 2
+          ? '加载视频后显示当前时间点标注'
+          : mark ? `标注 · ${mark.videoSeconds.toFixed(2)} 秒 · ${mark.direction || '未选方向'} · ${mark.landmark_note || '无备注'}`
+            : labelsVisible ? '当前时间点无标注' : '点击清单中的标注，定位并对照当前视频';
+        const subtitle = subtitles.find(item => item.start_seconds <= time && time < item.end_seconds);
+        el('frameSubtitle').textContent = subtitle?.text || '';
+        el('frameSubtitle').hidden = !subtitle;
+      }
+
+      function renderBoxes(detections) {
+        layer.replaceChildren(...detections.map(({ box: [x1, y1, x2, y2], label, confidence }) => {
+          const box = document.createElement('div');
+          box.className = 'target-box';
+          Object.assign(box.style, {
+            left: x1 * 100 + '%',
+            top: y1 * 100 + '%',
+            width: (x2 - x1) * 100 + '%',
+            height: (y2 - y1) * 100 + '%',
+          });
+          const tag = document.createElement('span');
+          tag.textContent = `${label} ${Math.round(confidence * 100)}%`;
+          if (x1 > 0.78) { tag.style.left = 'auto'; tag.style.right = '0'; }
+          if (y1 > 0.06) { tag.style.top = 'auto'; tag.style.bottom = '100%'; }
+          box.append(tag);
+          return box;
+        }));
+      }
+
+      function clearBoxes() {
+        layer.replaceChildren();
+        renderedAt = -Infinity;
+      }
+
+      function invalidate() {
+        frameVersion++;
+        sampledAt = -Infinity;
+        clearBoxes();
+      }
+
+      async function sample(force = false) {
+        if (!toggle.checked || video.seeking || video.readyState < 2) return;
+        const time = video.currentTime;
+        if (!force && Math.abs(time - sampledAt) < FRAME_INTERVAL) return;
+        if (running) {
+          pending ||= force;
+          return;
+        }
+        running = true;
+        const version = frameVersion;
+        sampledAt = time;
+        const selectedModel = model.value;
+        if (!Number.isFinite(renderedAt)) status.textContent = '正在识别…';
+        try {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+          if (version !== frameVersion) return;
+          if (!jpeg) throw new Error('无法读取当前画面');
+          const response = await fetch('/api/detect-frame?model=' + encodeURIComponent(selectedModel), {
+            method: 'POST',
+            headers: { 'Content-Type': 'image/jpeg' },
+            body: jpeg,
+            signal: AbortSignal.timeout(20000),
+          });
+          const result = await response.json();
+          if (version !== frameVersion) return;
+          if (!response.ok) throw new Error(result.error || '识别失败');
+          const age = Math.abs(video.currentTime - time);
+          if (age <= (video.paused ? 0.04 : MAX_OVERLAY_AGE)) {
+            renderBoxes(result.detections);
+            renderedAt = time;
+            const count = result.detections.length;
+            status.textContent = `${time.toFixed(2)} 秒 · ${count ? '检测到 ' + count + ' 个目标' : '未检测到目标'}`;
+          }
+        } catch (error) {
+          if (version === frameVersion) {
+            toggle.checked = false;
+            clearBoxes();
+            status.textContent = error.message;
+          }
+        } finally {
+          running = false;
+          if (pending) {
+            pending = false;
+            sample(true);
+          }
+        }
+      }
+
+      function refreshFrame() {
+        renderNotes();
+        if (Math.abs(video.currentTime - renderedAt) > MAX_OVERLAY_AGE && Number.isFinite(renderedAt)) {
+          clearBoxes();
+          status.textContent = '正在识别…';
+        }
+        sample();
+      }
+
+      function updateDetection() {
+        invalidate();
+        status.textContent = toggle.checked ? '正在识别…' : '目标识别已关闭';
+        sample(true);
+      }
+
+      function reset() {
+        sourceVersion++;
+        invalidate();
+        toggle.checked = false;
+        toggle.disabled = model.disabled = expand.disabled = transcriptFile.disabled = true;
+        status.textContent = '正在加载视频…';
+        transcriptFile.value = '';
+        el('transcriptStatus').textContent = '';
+        el('speechCandidates').replaceChildren();
+        el('speechCandidates').hidden = true;
+        subtitles = [];
+        labelsVisible = false;
+        selectedMark = null;
+      }
+
+      toggle.onchange = model.onchange = updateDetection;
+      new ResizeObserver(updateBounds).observe(video);
+      video.addEventListener('loadeddata', () => {
+        toggle.disabled = model.disabled = Boolean(detectionUnavailable);
+        expand.disabled = transcriptFile.disabled = false;
+        status.textContent = detectionUnavailable || '目标识别已关闭';
+        updateBounds();
+        renderNotes();
+      });
+      video.addEventListener('error', () => {
+        reset();
+        status.textContent = '浏览器无法播放此视频，请使用 H.264 MP4';
+        renderNotes();
+      });
+      video.addEventListener('timeupdate', refreshFrame);
+      video.addEventListener('seeked', () => {
+        renderNotes();
+        sample(true);
+      });
+      video.addEventListener('seeking', () => {
+        invalidate();
+        if (toggle.checked) status.textContent = '正在定位画面…';
+      });
+      video.addEventListener('pause', () => {
+        if (Math.abs(video.currentTime - renderedAt) > 0.04) clearBoxes();
+        sample(true);
+      });
+      if (screen.requestFullscreen) {
+        expand.onclick = async () => {
+          try {
+            await (document.fullscreenElement ? document.exitFullscreen() : screen.requestFullscreen());
+          } catch {
+            status.textContent = '当前浏览器无法进入全屏';
+          }
+        };
+        document.addEventListener('fullscreenchange', () => {
+          expand.textContent = document.fullscreenElement === screen ? '退出全屏' : '全屏';
+        });
+      } else {
+        expand.hidden = true;
+      }
+
+      function validTimedText(item) {
+        return item && Number.isFinite(item.start_seconds) && Number.isFinite(item.end_seconds)
+          && item.start_seconds >= 0 && item.end_seconds >= item.start_seconds && typeof item.text === 'string';
+      }
+
+      transcriptFile.onchange = async () => {
+        const file = transcriptFile.files[0];
+        if (!file) return;
+        const source = sourceVersion;
+        const request = ++transcriptVersion;
+        const isCurrent = () => source === sourceVersion && request === transcriptVersion;
+        try {
+          const data = JSON.parse(await file.text());
+          if (!isCurrent()) return;
+          if (data.schema_version !== 1 || data.time_base !== 'video_seconds' ||
+              !Array.isArray(data.subtitles) || !data.subtitles.every(validTimedText) ||
+              !Array.isArray(data.candidates) || !data.candidates.every(validTimedText)) {
+            throw new Error('请选择离线转写生成的时间轴 JSON');
+          }
+          subtitles = data.subtitles;
+          const list = el('speechCandidates');
+          list.replaceChildren(...data.candidates.map(candidate => {
+            const button = document.createElement('button');
+            button.className = 'time-pill';
+            button.textContent = `${candidate.start_seconds.toFixed(2)} 秒 · ${candidate.text}`;
+            button.title = '跳转到口令候选预览';
+            button.onclick = () => {
+              video.pause();
+              const time = Number.isFinite(candidate.preview_seconds) ? candidate.preview_seconds : candidate.start_seconds;
+              video.currentTime = Math.max(0, Math.min(video.duration, time));
+            };
+            return button;
+          }));
+          list.hidden = !data.candidates.length;
+          el('transcriptStatus').textContent = `${subtitles.length} 条字幕 · ${data.candidates.length} 个口令候选`;
+          renderNotes();
+        } catch (error) {
+          if (isCurrent()) el('transcriptStatus').textContent = '导入失败 · ' + error.message;
+        }
+      };
+
+      return {
+        reset,
+        setLabels(items) {
+          labels = items;
+          if (!labels.includes(selectedMark)) selectedMark = null;
+          renderNotes();
+        },
+        showLabels(item = null) {
+          labelsVisible = true;
+          selectedMark = item;
+          renderNotes();
+        },
+      };
+    }
+
     const APPROACHES = ['南向北', '北向南', '东向西', '西向东', '进地库', '出地库'];
     const PRESETS = ['向左转弯牌(i5)', '向右转弯牌(i6)', '直行指示牌(i4)', '入口闸机', '下坡坡道', '柱号标识', '红绿灯', '施工锥桶', '斑马线'];
     const DIR_TO_CMD = { '左转': 'LEFT_TURN', '右转': 'RIGHT_TURN', '直行': 'STRAIGHT', '不提示': 'NONE' };
 
     const el = id => document.getElementById(id);
     const video = el('video');
+    const fileMode = location.protocol === 'file:';
+    const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
     let labels = [];
     let videoUrl = '';
     let activeTab = 'video';
+    const replay = initReplay(video, el, fileMode ? '目标识别需打开本机工作台'
+      : !loopback ? '目标识别需使用 127.0.0.1 或 localhost 打开' : '');
+
+    function jumpToLabel(item) {
+      if (!videoUrl || !Number.isFinite(video.duration)) {
+        el('statusMsg').textContent = '请先加载与标注对应的视频。';
+        return;
+      }
+      if (!Number.isFinite(item.videoSeconds)) {
+        el('statusMsg').textContent = '这条标注没有视频时间。';
+        return;
+      }
+      switchTab('video');
+      video.pause();
+      if (item.videoSeconds < 0 || item.videoSeconds > video.duration) {
+        el('statusMsg').textContent = '这条标注的时间超出当前视频，请选择对应视频。';
+        return;
+      }
+      replay.showLabels(item);
+      video.currentTime = item.videoSeconds;
+    }
 
     function switchTab(tab) {
       activeTab = tab;
@@ -145,7 +466,10 @@
       el('tabBtnJson').classList.toggle('active', tab === 'json');
       el('paneVideo').classList.toggle('hidden', tab !== 'video');
       el('paneJson').classList.toggle('hidden', tab !== 'json');
-      if (tab === 'json') renderReviewTable();
+      if (tab === 'json') {
+        video.pause();
+        renderReviewTable();
+      }
     }
 
     el('tabBtnVideo').onclick = () => switchTab('video');
@@ -153,14 +477,16 @@
 
     function renderChips() {
       el('approachChips').replaceChildren(...APPROACHES.map(a => {
-        const b = document.createElement('span');
+        const b = document.createElement('button');
+        b.type = 'button';
         b.className = 'chip' + (el('approach').value === a ? ' active' : '');
         b.textContent = a;
         b.onclick = () => { el('approach').value = a; renderChips(); };
         return b;
       }));
       el('noteChips').replaceChildren(...PRESETS.map(p => {
-        const b = document.createElement('span');
+        const b = document.createElement('button');
+        b.type = 'button';
         b.className = 'chip' + (el('note').value === p ? ' active' : '');
         b.textContent = p;
         b.onclick = () => { el('note').value = p; renderChips(); };
@@ -185,13 +511,7 @@
         timeBtn.className = 'time-pill';
         timeBtn.textContent = item.videoSeconds != null ? `${item.videoSeconds}s` : `#${idx + 1}`;
         timeBtn.title = '若已加载对应视频，点击跳到该时间点查看';
-        timeBtn.onclick = () => {
-          if (video.src && item.videoSeconds != null) {
-            video.currentTime = item.videoSeconds;
-            video.pause();
-            switchTab('video');
-          }
-        };
+        timeBtn.onclick = () => jumpToLabel(item);
 
         const dirSel = document.createElement('select');
         ['左转', '右转', '直行', '不提示'].forEach(d => {
@@ -234,8 +554,12 @@
       box.replaceChildren(...labels.map((item, idx) => {
         const row = document.createElement('div');
         row.className = 'item';
-        const info = document.createElement('span');
+        const info = document.createElement('button');
+        info.type = 'button';
+        info.className = 'label-jump';
         info.textContent = `#${idx + 1} ${item.videoSeconds ?? '-'}s · ${item.approach} · ${item.direction} · ${item.landmark_note || '-'}`;
+        info.title = '跳转到标注时间';
+        info.onclick = () => jumpToLabel(item);
         const del = document.createElement('button');
         del.className = 'danger';
         del.textContent = '删除';
@@ -248,6 +572,7 @@
         return row;
       }));
       el('statusMsg').textContent = `当前列表共 ${labels.length} 条标注。`;
+      replay.setLabels(labels);
     }
 
     function addMark(direction, command) {
@@ -270,6 +595,7 @@
         state: 'candidate'
       });
       renderList();
+      replay.showLabels(labels.at(-1));
     }
 
     document.querySelectorAll('button[data-dir]').forEach(btn => {
@@ -278,18 +604,23 @@
 
     window.addEventListener('keydown', e => {
       if (activeTab !== 'video') return;
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      const focusedTag = document.activeElement.tagName;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(focusedTag)) return;
       const k = e.key.toLowerCase();
       if (k === 'a') addMark('左转', 'LEFT_TURN');
       else if (k === 'd') addMark('右转', 'RIGHT_TURN');
       else if (k === 'w') addMark('直行', 'STRAIGHT');
       else if (k === 's') addMark('不提示', 'NONE');
-      else if (e.code === 'Space') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+      else if (e.code === 'Space' && !['BUTTON', 'VIDEO'].includes(focusedTag)) {
+        e.preventDefault();
+        video.paused ? video.play() : video.pause();
+      }
     });
 
     el('videoFile').onchange = () => {
       const f = el('videoFile').files[0];
       if (!f) return;
+      replay.reset();
       if (videoUrl) URL.revokeObjectURL(videoUrl);
       videoUrl = URL.createObjectURL(f);
       video.src = videoUrl;
@@ -300,7 +631,9 @@
       if (!f) return;
       try {
         const arr = JSON.parse(await f.text());
-        if (!Array.isArray(arr)) throw new Error('JSON 必须是数组');
+        if (!Array.isArray(arr) || arr.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+          throw new Error('JSON 必须是标注对象数组');
+        }
         labels = labels.concat(arr);
         if (arr[0]) {
           el('routeId').value = arr[0].route_id || el('routeId').value;
@@ -308,6 +641,7 @@
         }
         renderChips();
         renderList();
+        if (videoUrl) replay.showLabels();
         renderReviewTable();
       } catch (err) {
         alert('导入失败: ' + err.message);
@@ -315,16 +649,20 @@
     };
 
     el('publishBtn').onclick = async () => {
-      const resp = await fetch('/api/publish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(labels)
-      });
-      const res = await resp.json();
-      el('statusMsg').textContent = res.ok
-        ? `已发布 ${res.count} 条标注到局域网！请用手机 App 扫码或自动发现拉取。`
-        : `发布失败: ${res.error}`;
-      refreshInfo();
+      el('publishBtn').disabled = true;
+      try {
+        const res = await requestJson('/api/publish', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(labels)
+        });
+        el('statusMsg').textContent = `已发布 ${res.count} 条标注，请用手机 App 扫码或自动发现拉取。`;
+        await refreshInfo();
+      } catch (error) {
+        el('statusMsg').textContent = '发布失败 · ' + error.message;
+      } finally {
+        el('publishBtn').disabled = false;
+      }
     };
 
     el('downloadBtn').onclick = () => {
@@ -342,21 +680,45 @@
       if (activeTab === 'json') renderReviewTable();
     };
 
+    async function requestJson(path, options = {}) {
+      const response = await fetch(path, { ...options, signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error(`本机服务返回 HTTP ${response.status}`);
+      return response.json();
+    }
+
     async function refreshInfo() {
-      const info = await (await fetch('/api/info')).json();
+      const info = await requestJson('/api/info');
       el('lanBadge').textContent = `局域网 IP: ${info.lan_ip}:${info.port} (网段 ${info.subnet}.*) · 已发布 ${info.latest_count} 条`;
       el('labelsUrlText').textContent = info.labels_url;
       el('qrImg').src = '/api/qr.svg?data=' + encodeURIComponent(info.labels_url) + '&t=' + Date.now();
+      el('qrBox').hidden = false;
     }
 
     async function boot() {
       renderChips();
-      const latest = await (await fetch('/api/latest-labels')).json();
-      if (Array.isArray(latest) && latest.length > 0) {
-        labels = latest;
-        renderList();
+      renderList();
+      if (fileMode) {
+        el('lanBadge').textContent = '本地文件模式';
+        el('localModeHelp').hidden = false;
+        return;
       }
-      refreshInfo();
+      try {
+        await refreshInfo();
+        el('publishBtn').disabled = false;
+        const latest = await requestJson('/api/latest-labels');
+        if (Array.isArray(latest) && latest.length > 0 && !labels.length) {
+          labels = latest;
+          renderList();
+          if (activeTab === 'json') renderReviewTable();
+        }
+      } catch {
+        if (el('qrBox').hidden) {
+          el('lanBadge').textContent = '本机服务连接失败';
+          el('localModeHelp').hidden = false;
+        } else {
+          el('statusMsg').textContent = '无法读取已发布标注，可继续导入本地 JSON。';
+        }
+      }
     }
 
     boot();

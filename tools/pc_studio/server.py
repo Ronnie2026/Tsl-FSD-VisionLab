@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
 
+from detect_frame import MODELS, detect_frame
 from qr_encoder import render_qr_svg
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -20,6 +21,8 @@ WEB_DIR = ROOT_DIR / "web"
 PUBLISHED_DIR = ROOT_DIR / "published"
 PUBLISHED_FILE = PUBLISHED_DIR / "latest_labels.json"
 FALLBACK_SAMPLE = REPO_ROOT / "datasets" / "samples" / "tsl_road_prelabels.json"
+FRAME_LIMIT = 512 * 1024
+DETECTION_LOCK = threading.Lock()
 
 
 def _is_rfc1918(ip: str) -> bool:
@@ -155,10 +158,10 @@ def make_handler(http_port: int):
             path = parsed.path
 
             if path == "/" or path == "/index.html":
-                html_path = WEB_DIR / "index.html"
-                raw = html_path.read_bytes()
+                raw = (WEB_DIR / "index.html").read_bytes()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -197,8 +200,49 @@ def make_handler(http_port: int):
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
+        def _detect(self, parsed) -> None:
+            host = self.headers.get("Host")
+            origin = self.headers.get("Origin")
+            if (self.client_address[0] != "127.0.0.1"
+                    or host not in (f"127.0.0.1:{http_port}", f"localhost:{http_port}")
+                    or origin not in (None, f"http://{host}")):
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "目标识别请通过本机工作台使用"})
+                return
+            key = urllib.parse.parse_qs(parsed.query).get("model", ["coco"])[0]
+            if key not in MODELS or self.headers.get_content_type() != "image/jpeg":
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请选择识别模型并提交 JPEG 视频帧"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= FRAME_LIMIT:
+                    raise ValueError
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "视频帧大小超出范围"})
+                return
+            if not DETECTION_LOCK.acquire(blocking=False):
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": "正在识别另一帧"})
+                return
+            try:
+                self.connection.settimeout(5)
+                detections = detect_frame(self.rfile.read(length), key)
+                self._send_json(HTTPStatus.OK, {"detections": detections})
+            except ImportError:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "请用安装了 ONNX Runtime 和 Pillow 的 Python 启动工作台"})
+            except FileNotFoundError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            except (OSError, ValueError, SyntaxError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"视频帧读取失败：{exc}"})
+            except Exception as exc:
+                print(f"[YOLO] {exc}")
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "目标识别失败，请查看工作台终端"})
+            finally:
+                DETECTION_LOCK.release()
+
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/detect-frame":
+                self._detect(parsed)
+                return
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else ""
 
