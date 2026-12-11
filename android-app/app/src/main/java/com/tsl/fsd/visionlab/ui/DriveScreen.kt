@@ -13,6 +13,11 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,12 +72,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,7 +117,7 @@ fun DriveScreen(
     val view = LocalView.current
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val previewFraction = if (config.screenHeightDp < 620) 0.39f else 0.45f
+    val previewFraction = if (config.screenHeightDp < 620) 0.47f else 0.54f
 
     val detectionEnabled by container.detectionEnabled.collectAsState()
     val selectedLens by container.selectedLens.collectAsState()
@@ -208,6 +216,8 @@ fun DriveScreen(
                         factory = { ctx ->
                             val previewView = PreviewView(ctx).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                scaleType = PreviewView.ScaleType.FIT_CENTER
+                                setBackgroundColor(android.graphics.Color.BLACK)
                             }
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                             cameraProviderFuture.addListener({
@@ -262,6 +272,7 @@ fun DriveScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(16.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -295,16 +306,25 @@ fun DriveScreen(
                 }
 
                 if (cameraRef != null) {
-                    Row(
-                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
-                            .glassSurface(20.dp)
-                            .padding(horizontal = 11.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(6.dp).background(AccentCyan, CircleShape))
-                        Text("实时画面", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    val pulse = if (detectionEnabled) {
+                        rememberInfiniteTransition(label = "Detection pulse").animateFloat(
+                            initialValue = 1f,
+                            targetValue = 0.25f,
+                            animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+                            label = "Detection dot opacity"
+                        )
+                    } else {
+                        null
                     }
+                    val dotColor = if (detectionEnabled) Color(0xFFFF4545) else Color(0xFF9DA3AC)
+                    val status = if (detectionEnabled) "视觉识别已开启" else "视觉识别已暂停"
+                    Box(
+                        Modifier.align(Alignment.TopStart)
+                            .padding(14.dp)
+                            .size(10.dp)
+                            .drawBehind { drawCircle(dotColor, alpha = pulse?.value ?: 1f) }
+                            .semantics { contentDescription = status }
+                    )
                 }
 
                 // 大号通栏高对比度转向 HUD 横幅
@@ -390,12 +410,11 @@ fun DriveScreen(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            cameraPreviewContent(Modifier.weight(1.15f).fillMaxHeight())
+            cameraPreviewContent(Modifier.weight(1.6f).fillMaxHeight())
             Column(
                 modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DriveHeading(hasCameraPerm, cameraRef != null, detectionEnabled)
                 controls()
             }
         }
@@ -405,48 +424,10 @@ fun DriveScreen(
                 .padding(start = 16.dp, top = 5.dp, end = 16.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            DriveHeading(hasCameraPerm, cameraRef != null, detectionEnabled)
             cameraPreviewContent(
-                Modifier.fillMaxWidth().height((config.screenHeightDp * previewFraction).coerceIn(190f, 408f).dp)
+                Modifier.fillMaxWidth().height((config.screenHeightDp * previewFraction).coerceIn(210f, 480f).dp)
             )
             controls()
-        }
-    }
-}
-
-@Composable
-private fun DriveHeading(hasCameraPermission: Boolean, cameraReady: Boolean, detectionEnabled: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            "路线检测",
-            modifier = Modifier.weight(1f),
-            color = TextPrimary,
-            fontSize = 29.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        val isRunning = cameraReady && detectionEnabled
-        val tint = if (isRunning) AccentCyan else TextSecondary
-        Row(
-            modifier = Modifier.background(CardDark, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(6.dp).background(tint, CircleShape))
-            Text(
-                text = when {
-                    !hasCameraPermission -> "等待授权"
-                    !cameraReady -> "等待相机"
-                    detectionEnabled -> "检测中"
-                    else -> "已暂停"
-                },
-                color = tint,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
         }
     }
 }
@@ -493,12 +474,6 @@ private fun DriveStatusAndControls(
             onClick = { container.setLens(LensType.LENS_0_5X) },
             shape = CircleShape,
             label = { Text("0.5×", maxLines = 1) }
-        )
-        FilterChip(
-            selected = indoorMode,
-            onClick = { container.setIndoorVisualTestMode(!indoorMode) },
-            shape = CircleShape,
-            label = { Text("纯视觉", maxLines = 1) }
         )
         TextButton(
             onClick = { container.setDetectionEnabled(!detectionEnabled) },

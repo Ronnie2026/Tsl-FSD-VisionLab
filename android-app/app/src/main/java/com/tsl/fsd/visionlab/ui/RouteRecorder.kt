@@ -25,9 +25,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -130,18 +132,25 @@ internal fun RouteRecorder(
         Column(Modifier.fillMaxSize().background(Color(0xFF0C1420)).safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(enabled = !busy, onClick = onDismiss) { Text("返回") }
-                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground)
                 TextButton(onClick = { showTargets = !showTargets }) {
                     Text(if (showTargets) "目标检测开" else "目标检测")
                 }
                 TextButton(enabled = !busy, onClick = { advanced = true }) { Text("高级") }
             }
-            Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().clipToBounds().background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
                 if (cameraAllowed) {
                     AndroidView(factory = { ctx ->
                         PreviewView(ctx).apply {
                             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            scaleType = PreviewView.ScaleType.FIT_CENTER
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            clipToOutline = true
                             view = this
                             val future = ProcessCameraProvider.getInstance(ctx)
                             future.addListener({

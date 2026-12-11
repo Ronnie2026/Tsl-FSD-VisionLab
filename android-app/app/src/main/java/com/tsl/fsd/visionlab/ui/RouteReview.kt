@@ -1,6 +1,7 @@
 package com.tsl.fsd.visionlab.ui
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
@@ -18,7 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -237,6 +240,7 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun RouteVideoReview(
     container: AppContainer,
     uri: Uri,
@@ -285,7 +289,8 @@ private fun RouteVideoReview(
     }
     LaunchedEffect(playing, view) {
         while (playing && isActive) {
-            if (!dragging) position = view?.currentPosition ?: position
+            val video = view
+            if (!dragging && video?.isPlaying == true) position = video.currentPosition
             delay(100)
         }
     }
@@ -320,16 +325,33 @@ private fun RouteVideoReview(
     }
     val targetFrameReady = !dragging && confirmedFrame >= 0 &&
         abs(position - confirmedFrame) <= if (playing) 700 else 0
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val drawTitle: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            title, modifier = modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground
+        )
+    }
 
     Dialog(
         onDismissRequest = onExit,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Column(Modifier.fillMaxSize().background(Color(0xFF0C1420)).safeDrawingPadding().padding(horizontal = 12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onExit) { Text("返回") }
-                Text(title, modifier = Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground)
+            if (!landscape) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onExit) { Text("返回") }
+                    drawTitle(Modifier.weight(1f))
+                }
+            }
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
+            ) {
+                if (landscape) {
+                    TextButton(onClick = onExit) { Text("返回") }
+                    drawTitle(Modifier.weight(1f).align(Alignment.CenterVertically))
+                }
                 if (references != null) TextButton(onClick = { pause(); manageSignals = true }) { Text("路线参考") }
                 TextButton(onClick = {
                     showTargets = !showTargets
@@ -345,17 +367,38 @@ private fun RouteVideoReview(
                     Text("保存路线")
                 }
             }
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(Color.Black), contentAlignment = Alignment.Center) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val sideBySide = maxWidth >= 520.dp
+                val gutter = 10.dp
+                val marksWidth = 152.dp
+                val controlsHeight = 52.dp
+                val availableVideoHeight = (maxHeight - controlsHeight).coerceAtLeast(0.dp)
+                val videoHeight = if (sideBySide) {
+                    availableVideoHeight
+                } else {
+                    (maxWidth / aspect).coerceAtMost((availableVideoHeight - 96.dp).coerceAtLeast(0.dp))
+                }
+                val videoModifier = if (sideBySide) {
+                    Modifier.width(maxWidth - marksWidth - gutter)
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+                Box(videoModifier.height(videoHeight).background(Color.Black), contentAlignment = Alignment.Center) {
                     key(uri) {
                         AndroidView(factory = { ctx ->
                             VideoView(ctx).apply {
                                 view = this
-                                setOnPreparedListener {
-                                    player = it
-                                    duration = it.duration.coerceAtLeast(0)
-                                    if (it.videoWidth > 0 && it.videoHeight > 0) aspect = it.videoWidth.toFloat() / it.videoHeight
-                                    seekTo(1)
+                                setOnPreparedListener { prepared ->
+                                    player = prepared
+                                    duration = prepared.duration.coerceAtLeast(0)
+                                    if (prepared.videoWidth > 0 && prepared.videoHeight > 0) {
+                                        aspect = prepared.videoWidth.toFloat() / prepared.videoHeight
+                                    }
+                                    seekTo(position.coerceAtLeast(1).coerceAtMost(duration))
+                                    if (playing) {
+                                        start()
+                                        runCatching { prepared.playbackParams = prepared.playbackParams.setSpeed(rate) }
+                                    }
                                 }
                                 setOnCompletionListener { playing = false; position = duration }
                                 setOnErrorListener { _, _, _ ->
@@ -384,18 +427,28 @@ private fun RouteVideoReview(
                         }
                     }
                 }
-                Column(Modifier.width(152.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                    listOf(CommandType.LEFT_TURN, CommandType.STRAIGHT, CommandType.RIGHT_TURN).forEach { command ->
-                        OutlinedButton(
-                            enabled = duration > 0,
-                            onClick = {
-                                val time = if (playing) view?.currentPosition ?: position else position
-                                pause()
-                                position = time
-                                onMark(command, time.toLong())
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(command.labelZh) }
+                val marksModifier = if (sideBySide) {
+                    Modifier.align(Alignment.TopEnd).width(marksWidth).height(videoHeight)
+                } else {
+                    val marksTop = videoHeight + controlsHeight + gutter
+                    Modifier.offset(y = marksTop).fillMaxWidth().height((maxHeight - marksTop).coerceAtLeast(0.dp))
+                }
+                Column(marksModifier.verticalScroll(rememberScrollState())) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val buttonModifier = if (sideBySide) Modifier.fillMaxWidth() else Modifier.weight(1f)
+                        listOf(CommandType.LEFT_TURN, CommandType.STRAIGHT, CommandType.RIGHT_TURN).forEach { command ->
+                            OutlinedButton(
+                                enabled = duration > 0,
+                                onClick = {
+                                    val time = if (playing) view?.currentPosition ?: position else position
+                                    pause()
+                                    position = time
+                                    onMark(command, time.toLong())
+                                },
+                                modifier = buttonModifier,
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) { Text(command.labelZh) }
+                        }
                     }
                     marks.forEach { mark ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -411,38 +464,43 @@ private fun RouteVideoReview(
                         }
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = duration > 0, onClick = {
-                    if (playing) pause() else {
-                        if (position >= duration) seek(0)
-                        view?.start()
-                        runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(rate) } }
-                        playing = true
-                    }
-                }) { Text(if (playing) "暂停" else "播放") }
-                Box {
-                    TextButton(onClick = { rateMenu = true }) { Text("${rate}×") }
-                    DropdownMenu(expanded = rateMenu, onDismissRequest = { rateMenu = false }) {
-                        listOf(0.25f, 0.5f, 1f).forEach { speed ->
-                            DropdownMenuItem(text = { Text("${speed}×") }, onClick = {
-                                rate = speed
-                                if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(speed) } }
-                                rateMenu = false
-                            })
+                Row(
+                    Modifier.offset(y = videoHeight).fillMaxWidth().height(controlsHeight),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(enabled = duration > 0, onClick = {
+                        if (playing) pause() else {
+                            if (position >= duration) seek(0)
+                            view?.start()
+                            runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(rate) } }
+                            playing = true
+                        }
+                    }) { Text(if (playing) "暂停" else "播放") }
+                    Box {
+                        TextButton(onClick = { rateMenu = true }) { Text("${rate}×") }
+                        DropdownMenu(expanded = rateMenu, onDismissRequest = { rateMenu = false }) {
+                            listOf(0.25f, 0.5f, 1f).forEach { speed ->
+                                DropdownMenuItem(text = { Text("${speed}×") }, onClick = {
+                                    rate = speed
+                                    if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(speed) } }
+                                    rateMenu = false
+                                })
+                            }
                         }
                     }
+                    Slider(
+                        value = position.toFloat(),
+                        onValueChange = { if (!dragging) pause(); dragging = true; position = it.roundToInt() },
+                        onValueChangeFinished = { seek(position); dragging = false },
+                        valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                        enabled = duration > 0,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "%.1f / %.1f 秒".format(position / 1_000f, duration / 1_000f),
+                        modifier = Modifier.padding(start = 8.dp), color = MaterialTheme.colorScheme.onBackground
+                    )
                 }
-                Slider(
-                    value = position.toFloat(),
-                    onValueChange = { if (!dragging) pause(); dragging = true; position = it.roundToInt() },
-                    onValueChangeFinished = { seek(position); dragging = false },
-                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                    enabled = duration > 0,
-                    modifier = Modifier.weight(1f)
-                )
-                Text("%.1f / %.1f 秒".format(position / 1_000f, duration / 1_000f), modifier = Modifier.padding(start = 8.dp),
-                    color = MaterialTheme.colorScheme.onBackground)
             }
         }
     }

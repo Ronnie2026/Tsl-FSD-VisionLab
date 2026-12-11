@@ -1,6 +1,8 @@
 package com.tsl.fsd.visionlab
 
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -43,8 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -114,6 +116,7 @@ private fun VisionLabApp(container: AppContainer) {
     }
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var showHelp by remember { mutableStateOf(false) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Scaffold(
         modifier = Modifier
@@ -127,17 +130,24 @@ private fun VisionLabApp(container: AppContainer) {
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("VisionLab", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 23.sp)
-                IconButton(onClick = { showHelp = true }) {
-                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "帮助", tint = TextSecondary)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    if (landscape) FloatingNavigation(tabs, currentTab, compact = true) { currentTab = it }
+                }
+                if (currentTab == tabs.lastIndex) {
+                    IconButton(onClick = { showHelp = true }) {
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "帮助", tint = TextSecondary)
+                    }
+                } else if (landscape) {
+                    Box(Modifier.width(48.dp))
                 }
             }
         },
         bottomBar = {
-            FloatingNavigation(tabs, currentTab, onSelect = { currentTab = it })
+            if (!landscape) FloatingNavigation(tabs, currentTab) { currentTab = it }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
@@ -177,7 +187,12 @@ private fun RoutesWorkspace(container: AppContainer) {
 }
 
 @Composable
-private fun FloatingNavigation(tabs: List<NavTab>, currentTab: Int, onSelect: (Int) -> Unit) {
+private fun FloatingNavigation(
+    tabs: List<NavTab>,
+    currentTab: Int,
+    compact: Boolean = false,
+    onSelect: (Int) -> Unit
+) {
     val selection by animateFloatAsState(
         targetValue = currentTab.toFloat(),
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 430f),
@@ -186,13 +201,12 @@ private fun FloatingNavigation(tabs: List<NavTab>, currentTab: Int, onSelect: (I
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .then(if (compact) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = 480.dp)
+                .widthIn(max = if (compact) 360.dp else 480.dp)
                 .fillMaxWidth()
                 .glassSurface(radius = 32.dp, elevation = 12.dp)
                 .padding(4.dp)
@@ -204,7 +218,7 @@ private fun FloatingNavigation(tabs: List<NavTab>, currentTab: Int, onSelect: (I
                     .align(Alignment.CenterStart)
                     .offset(x = tabWidth * selection)
                     .width(tabWidth)
-                    .height(52.dp)
+                    .height(if (compact) 44.dp else 52.dp)
                     .padding(horizontal = 3.dp)
                     .background(
                         Brush.verticalGradient(listOf(Color(0x507EB0F1), Color(0x2083B3F2))),
@@ -216,18 +230,29 @@ private fun FloatingNavigation(tabs: List<NavTab>, currentTab: Int, onSelect: (I
                 tabs.forEachIndexed { index, tab ->
                     val selected = currentTab == index
                     val tint = if (selected) AccentCyan else TextSecondary
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clip(CircleShape)
-                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                        Text(tab.label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    val tabModifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = if (compact) 48.dp else 56.dp)
+                        .clip(CircleShape)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                    if (compact) {
+                        Row(
+                            modifier = tabModifier,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+                            Text(tab.label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                    } else {
+                        Column(
+                            modifier = tabModifier.padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                            Text(tab.label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
                     }
                 }
             }
