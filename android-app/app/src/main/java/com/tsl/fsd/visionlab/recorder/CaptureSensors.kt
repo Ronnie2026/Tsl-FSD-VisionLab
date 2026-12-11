@@ -25,8 +25,6 @@ import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.sensor.OrientationSensorHelper
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
-import java.security.SecureRandom
 import kotlin.math.PI
 
 @SuppressLint("MissingPermission")
@@ -43,7 +41,7 @@ internal class CaptureSensors(
     private val locations = app.getSystemService(LocationManager::class.java)
     private val wifi = app.getSystemService(WifiManager::class.java)
     private val bluetooth = app.getSystemService(BluetoothManager::class.java)
-    private val salt = ByteArray(16).also(SecureRandom()::nextBytes)
+    private var signalIds: CaptureSignalIds? = null
     private var running = false
     private var rotationRegistered = false
     private var lastGpsFixNs = 0L
@@ -88,8 +86,9 @@ internal class CaptureSensors(
             val seen = result.timestampNanos
             val rssi = result.rssi
             handler.post {
+                val ids = signalIds ?: return@post
                 if (running && acceptRadio("ble", address, seen, 1_000_000_000L)) {
-                    sample("ble", seen, JSONObject().put("signal_id", signalId(address)).put("rssi_dbm", rssi))
+                    sample("ble", seen, JSONObject().put("signal_id", ids.identify("ble", address)).put("rssi_dbm", rssi))
                 }
             }
         }
@@ -116,6 +115,9 @@ internal class CaptureSensors(
 
     fun start() {
         running = true
+        if (wifiEnabled || bleEnabled) signalIds = runCatching {
+            CaptureSignalIds.load(app.noBackupFilesDir)
+        }.getOrNull()
         register(Sensor.TYPE_ACCELEROMETER, "accelerometer", 20_000)
         register(Sensor.TYPE_GYROSCOPE, "gyroscope", 20_000)
         rotationRegistered = register(Sensor.TYPE_ROTATION_VECTOR, "attitude", 20_000)
@@ -125,8 +127,11 @@ internal class CaptureSensors(
         register(Sensor.TYPE_MAGNETIC_FIELD, "magnetometer", 100_000)
         register(Sensor.TYPE_PRESSURE, "pressure", 200_000)
         startLocation()
-        if (bleEnabled) startBle() else status("ble", "off")
+        if (!bleEnabled) status("ble", "off")
+        else if (signalIds == null) status("ble", "signal_id_unavailable")
+        else startBle()
         if (!wifiEnabled) status("wifi", "off")
+        else if (signalIds == null) status("wifi", "signal_id_unavailable")
         handler.post(poll)
     }
 
@@ -208,6 +213,7 @@ internal class CaptureSensors(
 
     @Suppress("DEPRECATION")
     private fun pollWifi(now: Long) {
+        val ids = signalIds ?: return
         val manager = wifi
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
             status("wifi", "permission_missing")
@@ -230,7 +236,7 @@ internal class CaptureSensors(
             val address = result.BSSID ?: continue
             val timestamp = result.timestamp * 1_000L
             if (acceptRadio("wifi", address, timestamp, 1L)) {
-                sample("wifi", timestamp, JSONObject().put("signal_id", signalId(address))
+                sample("wifi", timestamp, JSONObject().put("signal_id", ids.identify("wifi", address))
                     .put("rssi_dbm", result.level).put("frequency_mhz", result.frequency))
             }
         }
@@ -266,10 +272,6 @@ internal class CaptureSensors(
         if (radioTimes.size > 256) radioTimes.remove(radioTimes.keys.first())
         return true
     }
-
-    private fun signalId(address: String): String = MessageDigest.getInstance("SHA-256").apply {
-        update(salt)
-    }.digest(address.uppercase().toByteArray()).take(12).joinToString("") { "%02x".format(it) }
 
     private fun status(channel: String, value: String) {
         if (lastStatus.put(channel, value) == value) return

@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -73,34 +74,15 @@ internal class DatasetCapture(
         if (closing) return
         closing = true
         stopSampling()
-        val started = timeline.videoZeroNs
-        val method = timeline.method
-        val spread = timeline.anchorSpreadNs
-        val anchors = timeline.anchorCount
+        val manifest = buildManifest(timeline, requestedNs, endNs, durationNs, audioMode, wifiEnabled, bleEnabled)
         worker.post {
             runCatching {
                 closeWriter()
                 check(!failed)
                 check(videoFile.isFile && videoFile.length() > 0L)
-                val manifest = JSONObject()
-                    .put("schema_version", 1)
-                    .put("video_file", VIDEO)
-                    .put("telemetry_file", TELEMETRY)
-                    .put("clock", "elapsed_realtime_ns")
-                    .put("capture_requested_ns", requestedNs)
-                    .put("capture_end_ns", endNs)
-                    .put("video_zero_elapsed_ns", started)
-                    .put("video_duration_ns", durationNs)
-                    .put("alignment_method", method)
-                    .put("alignment_approximate", true)
-                    .put("anchor_count", anchors)
-                    .put("anchor_spread_ns", spread ?: JSONObject.NULL)
-                    .put("audio_mode", audioMode)
-                    .put("wifi_enabled", wifiEnabled)
-                    .put("ble_enabled", bleEnabled)
-                    .put("record_counts", JSONObject().apply {
-                        counts.forEach { (kind, count) -> put(kind, count) }
-                    })
+                manifest.put("record_counts", JSONObject().apply {
+                    counts.forEach { (kind, count) -> put(kind, count) }
+                })
                 val pendingManifest = File(directory, "$MANIFEST.tmp")
                 pendingManifest.writeText(manifest.toString(2))
                 check(pendingManifest.renameTo(File(directory, MANIFEST)))
@@ -147,6 +129,43 @@ internal class DatasetCapture(
         private const val MANIFEST = "manifest.json"
         private const val TELEMETRY = "telemetry.jsonl"
 
+        internal fun buildManifest(
+            timeline: CaptureTimeline,
+            requestedNs: Long,
+            endNs: Long,
+            durationNs: Long,
+            audioMode: String,
+            wifiEnabled: Boolean,
+            bleEnabled: Boolean
+        ): JSONObject = JSONObject()
+            .put("schema_version", 1)
+            .put("video_file", VIDEO)
+            .put("telemetry_file", TELEMETRY)
+            .put("clock", "elapsed_realtime_ns")
+            .put("capture_requested_ns", requestedNs)
+            .put("capture_end_ns", endNs)
+            .put("video_zero_elapsed_ns", timeline.videoZeroNs)
+            .put("video_duration_ns", durationNs)
+            .put("alignment_method", timeline.method)
+            .put("alignment_approximate", true)
+            .put("anchor_count", timeline.anchorCount)
+            .put("anchor_spread_ns", timeline.anchorSpreadNs ?: JSONObject.NULL)
+            .put("audio_mode", audioMode)
+            .put("wifi_enabled", wifiEnabled)
+            .put("ble_enabled", bleEnabled)
+            .put("signal_id_scheme", "install_hmac_sha256_v1")
+
+        internal fun writeBundle(directory: File, output: OutputStream) {
+            ZipOutputStream(output.buffered()).use { zip ->
+                zip.setLevel(Deflater.NO_COMPRESSION)
+                for (name in listOf(MANIFEST, TELEMETRY, VIDEO)) {
+                    zip.putNextEntry(ZipEntry(name))
+                    File(directory, name).inputStream().buffered().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+        }
+
         fun bundleDirectory(context: Context, video: File): File? {
             val parent = video.parentFile ?: return null
             val root = File(context.noBackupFilesDir, "dataset_captures")
@@ -166,16 +185,7 @@ internal class DatasetCapture(
             try {
                 val resolver = context.contentResolver
                 val target = resolver.openOutputStream(destination) ?: throw IOException("无法写入导出文件")
-                target.use { output ->
-                    ZipOutputStream(output.buffered()).use { zip ->
-                        zip.setLevel(Deflater.NO_COMPRESSION)
-                        for (name in listOf(MANIFEST, TELEMETRY, VIDEO)) {
-                            zip.putNextEntry(ZipEntry(name))
-                            File(directory, name).inputStream().buffered().use { it.copyTo(zip) }
-                            zip.closeEntry()
-                        }
-                    }
-                }
+                target.use { writeBundle(directory, it) }
             } catch (error: Exception) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, destination) }
                 throw error

@@ -34,7 +34,8 @@
     .target-box span { position: absolute; left: 0; top: 0; padding: 1px 5px; color: #061c1a; background: var(--accent); font-size: 11px; font-weight: 700; white-space: nowrap; }
     .frame-info { min-height: 44px; margin-top: 8px; padding: 8px 10px; background: #101721; border-radius: 7px; overflow-wrap: anywhere; }
     #frameSubtitle { color: var(--sub); }
-    #speechCandidates { max-height: 130px; overflow: auto; }
+    #speechCandidates { max-height: 210px; overflow: auto; }
+    #speechCandidates .item { justify-content: start; flex-wrap: wrap; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
     input, select, button { font: inherit; color: var(--fg); background: var(--card2); border: 1px solid #41546c; border-radius: 7px; padding: 7px 10px; }
     button { cursor: pointer; }
@@ -94,6 +95,7 @@
         </select>
         <button id="expandReplay" type="button" disabled>全屏</button>
         <span class="sub" id="detectionStatus" role="status">请先加载视频</span>
+        <a id="detectionLocalLink" class="sub" href="http://127.0.0.1:8765" target="_blank" rel="noopener" hidden>用本机地址打开识别</a>
       </div>
       <div class="frame-info">
         <div id="frameMark">加载视频后显示当前时间点标注</div>
@@ -103,7 +105,16 @@
         <label>导入离线转写<input id="transcriptFile" type="file" accept=".json,application/json" disabled></label>
         <span id="transcriptStatus" class="sub" role="status"></span>
       </div>
-      <div class="row" id="speechCandidates" aria-label="口令候选" hidden></div>
+      <details id="speechReview" hidden>
+        <summary>审校口令候选</summary>
+        <div id="speechCandidates" class="list" aria-label="口令候选"></div>
+        <div class="row">
+          <button type="button" id="addMissedCue">在当前时间补记漏检</button>
+          <label><input type="checkbox" id="speechReviewComplete">全段原声已核听</label>
+          <button type="button" id="downloadSpeechReview">导出审校结果</button>
+        </div>
+        <p class="sub" id="speechReviewStats" role="status"></p>
+      </details>
       <div class="row">
         <input id="routeId" value="home_east" placeholder="场景 ID (如 home_east)">
         <input id="approach" value="南向北" placeholder="来向 (如 南向北)">
@@ -184,6 +195,8 @@
       let labelsVisible = false;
       let selectedMark = null;
       let subtitles = [];
+      let cues = [];
+      let transcriptName = '';
       let sourceVersion = 0;
       let transcriptVersion = 0;
       let frameVersion = 0;
@@ -323,8 +336,11 @@
         transcriptFile.value = '';
         el('transcriptStatus').textContent = '';
         el('speechCandidates').replaceChildren();
-        el('speechCandidates').hidden = true;
+        el('speechReview').hidden = true;
+        el('speechReviewComplete').checked = false;
         subtitles = [];
+        cues = [];
+        transcriptName = '';
         labelsVisible = false;
         selectedMark = null;
       }
@@ -376,6 +392,85 @@
           && item.start_seconds >= 0 && item.end_seconds >= item.start_seconds && typeof item.text === 'string';
       }
 
+      function reviewStats() {
+        const count = state => cues.filter(cue => cue.state === state).length;
+        const confirmed = count('confirmed');
+        const rejected = count('rejected');
+        const missed = count('missed');
+        const pending = count('candidate');
+        const complete = el('speechReviewComplete').checked && pending === 0;
+        return {
+          confirmed, rejected, missed, pending, complete,
+          miss_rate: complete && confirmed + missed > 0 ? missed / (confirmed + missed) : null,
+        };
+      }
+
+      function updateReviewStats() {
+        const stats = reviewStats();
+        const rate = stats.miss_rate === null ? '—' : (stats.miss_rate * 100).toFixed(1) + '%';
+        el('speechReviewStats').textContent =
+          `确认 ${stats.confirmed} · 误检 ${stats.rejected} · 漏检 ${stats.missed} · 待审 ${stats.pending} · 漏报率 ${rate}`;
+      }
+
+      function renderSpeechReview() {
+        const states = {candidate: '待审', confirmed: '确认', rejected: '误检'};
+        el('speechCandidates').replaceChildren(...cues.map(cue => {
+          const row = document.createElement('div');
+          row.className = 'item';
+          const jump = document.createElement('button');
+          jump.type = 'button';
+          jump.className = 'time-pill';
+          jump.textContent = `${cue.start_seconds.toFixed(2)} 秒 · ${cue.text}`;
+          jump.onclick = () => {
+            video.pause();
+            const time = Number.isFinite(cue.preview_seconds) ? cue.preview_seconds : cue.start_seconds;
+            video.currentTime = Math.max(0, Math.min(video.duration, time));
+          };
+          row.append(jump);
+          if (cue.state === 'missed') {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '撤销补记';
+            remove.onclick = () => {
+              cues = cues.filter(item => item !== cue);
+              renderSpeechReview();
+            };
+            row.append(remove);
+          } else {
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `审校 ${cue.start_seconds.toFixed(2)} 秒口令`);
+            for (const [value, text] of Object.entries(states)) select.add(new Option(text, value));
+            select.value = cue.state;
+            select.onchange = () => {
+              cue.state = select.value;
+              updateReviewStats();
+            };
+            row.append(select);
+          }
+          return row;
+        }));
+        updateReviewStats();
+      }
+
+      el('speechReviewComplete').onchange = updateReviewStats;
+      el('addMissedCue').onclick = () => {
+        video.pause();
+        const time = Number(video.currentTime.toFixed(2));
+        if (cues.some(cue => ['confirmed', 'missed'].includes(cue.state) && Math.abs(cue.start_seconds - time) < 0.25)) {
+          el('speechReviewStats').textContent = '当前时间附近已有确认或补记的口令。';
+          return;
+        }
+        cues.push({start_seconds: time, end_seconds: time, text: '一二三', state: 'missed'});
+        cues.sort((a, b) => a.start_seconds - b.start_seconds);
+        renderSpeechReview();
+      };
+      el('downloadSpeechReview').onclick = () => {
+        downloadJson({
+          schema_version: 1, time_base: 'video_seconds', source_transcript: transcriptName,
+          stats: reviewStats(), cues,
+        }, 'speech-review.json');
+      };
+
       transcriptFile.onchange = async () => {
         const file = transcriptFile.files[0];
         if (!file) return;
@@ -391,20 +486,11 @@
             throw new Error('请选择离线转写生成的时间轴 JSON');
           }
           subtitles = data.subtitles;
-          const list = el('speechCandidates');
-          list.replaceChildren(...data.candidates.map(candidate => {
-            const button = document.createElement('button');
-            button.className = 'time-pill';
-            button.textContent = `${candidate.start_seconds.toFixed(2)} 秒 · ${candidate.text}`;
-            button.title = '跳转到口令候选预览';
-            button.onclick = () => {
-              video.pause();
-              const time = Number.isFinite(candidate.preview_seconds) ? candidate.preview_seconds : candidate.start_seconds;
-              video.currentTime = Math.max(0, Math.min(video.duration, time));
-            };
-            return button;
-          }));
-          list.hidden = !data.candidates.length;
+          cues = data.candidates.map(candidate => ({...candidate, state: 'candidate'}));
+          transcriptName = file.name;
+          el('speechReviewComplete').checked = false;
+          el('speechReview').hidden = false;
+          renderSpeechReview();
           el('transcriptStatus').textContent = `${subtitles.length} 条字幕 · ${data.candidates.length} 个口令候选`;
           renderNotes();
         } catch (error) {
@@ -435,6 +521,11 @@
     const video = el('video');
     const fileMode = location.protocol === 'file:';
     const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
+    if (!fileMode && !loopback) {
+      const link = el('detectionLocalLink');
+      link.href = `http://127.0.0.1:${location.port || '8765'}`;
+      link.hidden = false;
+    }
     let labels = [];
     let videoUrl = '';
     let activeTab = 'video';
@@ -665,14 +756,16 @@
       }
     };
 
-    el('downloadBtn').onclick = () => {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(labels, null, 2)], { type: 'application/json' }));
+    function downloadJson(data, filename) {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = (el('routeId').value.trim() || 'labels') + '_prelabels.json';
+      a.download = filename;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
+    }
+
+    el('downloadBtn').onclick = () => downloadJson(labels, (el('routeId').value.trim() || 'labels') + '_prelabels.json');
 
     el('clearBtn').onclick = () => {
       labels = [];

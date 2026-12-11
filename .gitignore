@@ -16,3 +16,10 @@ __pycache__/
 *.pyc
 tools/pc_studio/published/
 .DS_Store
+
+# Private capture media and sensor logs
+*.mp4
+*.mov
+*.zip
+telemetry.jsonl
+dataset_captures/
