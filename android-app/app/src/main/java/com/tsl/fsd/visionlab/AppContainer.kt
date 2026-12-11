@@ -53,6 +53,7 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 enum class SimScenario(val id: String, val label: String) {
     HOME("home", "小区东门 · 允许左转"),
@@ -298,10 +299,12 @@ class AppContainer(context: Context) {
     // -------------------- 数据集录制与标定 CRUD --------------------
 
     fun createDatasetVideoOutputFile(datasetName: String): File {
-        val dir = File(appContext.filesDir, "datasets_videos").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val safeName = datasetName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "dataset" }
-        return File(dir, "${stamp}_${safeName}.mp4")
+        val safeName = datasetName.trim().take(40).replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "dataset" }
+        val id = UUID.randomUUID().toString().take(8)
+        val dir = File(appContext.noBackupFilesDir, "dataset_captures/${stamp}_${safeName}_$id")
+        check(dir.mkdirs()) { "无法创建录制目录" }
+        return File(dir, "video.mp4")
     }
 
     fun saveDataset(

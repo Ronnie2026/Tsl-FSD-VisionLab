@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -38,9 +39,9 @@ class VoiceMemoRecognizer(context: Context) {
     private val _memos = MutableStateFlow<List<VoiceMemoEntry>>(emptyList())
     val memos: StateFlow<List<VoiceMemoEntry>> = _memos.asStateFlow()
 
-    fun start(recordingStartEpochMs: Long) {
+    fun start(recordingStartElapsedMs: Long) {
         mainHandler.post {
-            recordStartMs = recordingStartEpochMs
+            recordStartMs = recordingStartElapsedMs
             _memos.value = emptyList()
             _partialText.value = ""
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
@@ -157,7 +158,7 @@ class VoiceMemoRecognizer(context: Context) {
     }
 
     private fun currentElapsedSec(): Double {
-        val elapsedMs = (System.currentTimeMillis() - recordStartMs).coerceAtLeast(100L)
+        val elapsedMs = (SystemClock.elapsedRealtime() - recordStartMs).coerceAtLeast(100L)
         return (elapsedMs / 100.0).toInt() / 10.0
     }
 

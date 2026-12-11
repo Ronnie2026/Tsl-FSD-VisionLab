@@ -41,17 +41,27 @@
 
 ### 3.1 Session Bundle 目录结构
 
-每次录制在本地生成独立会话目录，确保音频/视频、传感器日志、标注标签与评测回放一一对应：
+「数据集 → 新建数据集 → 录制视频」为每次录像创建一份采集包。录完可点「导出采集包」，也可在「数据集 → 已录采集包」重新导出。ZIP 包与 App 私有目录使用同一结构：
 
 ```text
-sessions/
-└── 20261209_183012_company_b2_east_1x/
-    ├── manifest.json            # 录制元信息：设备型号、镜头(1x/0.5x)、分辨率、FPS、时间基准
-    ├── video.mp4                # CameraX 录制的前挡视频（Phase 1 不启用 RAW）
-    ├── telemetry.jsonl          # 逐条时间戳对齐的 GPS (lat/lon/accuracy/bearing) 与 IMU 采样
-    ├── labels.candidate.json    # 停车后在 App 内打标的候选标签（兼容原型导出格式）
-    └── keyframes/               # 抽取的确认地标关键帧与描述子缓存（发布 verified 时生成）
+20261211_091530_dataset_<id>/
+├── manifest.json
+├── video.mp4
+└── telemetry.jsonl
 ```
+
+- `video.mp4` 保持 CameraX 原始输出，选择「录制原声」时包含相机写入的音轨。标注仍走数据集的保存和导入流程。
+- `telemetry.jsonl` 的每一行包含 `kind`、`elapsed_ns` 和该数据流字段。惯性数据按设备轴输出，三轴加速度为 m/s²，角速度为 rad/s，地磁为 µT，气压为 hPa。姿态优先用旋转向量，输出横滚、俯仰和方位角。降级到加速度估算时记录方法与两个角度。惯性和姿态目标为 50 Hz，地磁 10 Hz，气压 5 Hz，实际频率取决于设备。
+- 定位保留 Android 的提供方、经纬度及可用的精度、海拔、速度和航向。禁用、未授权、没有近期 GPS 定位和设备缺少传感器使用 `status` 行表达。Wi-Fi 与 BLE 默认关闭，手动开启后保存观测时间和 RSSI，Wi-Fi 还记录频道频率。同一信号在一趟内使用同一匿名标识。每趟独立散列，原始地址和 SSID 不写入采集包。
+- `manifest.json` 的 `video_zero_elapsed_ns` 将单调时钟映射至视频第 0 秒。各条记录的 `video_seconds = (elapsed_ns - video_zero_elapsed_ns) / 1e9`。对齐优先用 CameraX 录制统计回调的单调时间减已录时长，取较小的偏移以减少回调延迟影响。极短录像可退回录制开始回调。采集包记录所用方法、锚点数量与估计值跨度，并标明是近似对齐。跨度用于诊断回调波动，实际对齐误差由真机测量。不同数据流按到达顺序写入，读取端按需要对各流排序。
+
+PC 可直接读取 ZIP 或解压目录，按视频秒数查询：
+
+```bash
+python3 tools/pc_studio/capture_timeline.py capture.zip --from 3 --to 4 --kind attitude --kind location
+```
+
+旧版 `sessions/` 目录、旧视频和候选标注继续走各自已有的读取入口。
 
 ### 3.2 停车回放标注 JSON 格式（兼容原型）
 

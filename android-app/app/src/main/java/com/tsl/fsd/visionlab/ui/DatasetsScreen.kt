@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -88,6 +89,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +124,7 @@ import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
+import com.tsl.fsd.visionlab.recorder.DatasetCapture
 import com.tsl.fsd.visionlab.recorder.VoiceMemoRecognizer
 import com.tsl.fsd.visionlab.sensor.OrientationSensorHelper
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
@@ -147,6 +150,34 @@ import java.io.File
 @OptIn(ExperimentalCoroutinesApi::class)
 private val datasetFrameDispatcher = Dispatchers.IO.limitedParallelism(1)
 
+private data class CaptureExportAction(val busy: Boolean, val launch: (File) -> Unit)
+
+@Composable
+private fun rememberCaptureExport(): CaptureExportAction {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingDirectory by rememberSaveable { mutableStateOf<String?>(null) }
+    var exporting by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val directory = pendingDirectory?.let(::File)
+        pendingDirectory = null
+        if (uri != null && directory != null) {
+            exporting = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { DatasetCapture.export(context, directory, uri) }
+                }
+                exporting = false
+                Toast.makeText(context, if (result.isSuccess) "采集包已导出" else "导出失败，可重试", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    return CaptureExportAction(exporting) { directory ->
+        pendingDirectory = directory.absolutePath
+        picker.launch("${directory.name}.zip")
+    }
+}
+
 private data class DatasetDraft(
     val editingPackId: String? = null,
     val name: String = "",
@@ -171,6 +202,8 @@ fun DatasetsScreen(container: AppContainer) {
     var deleteConfirmTarget by remember { mutableStateOf<OrbRoutePack?>(null) }
     var semanticPreviewPack by remember { mutableStateOf<OrbRoutePack?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var captureBundles by remember { mutableStateOf<List<File>?>(null) }
+    val captureExport = rememberCaptureExport()
 
     val activeDraft = draft
     if (activeDraft != null) {
@@ -215,6 +248,17 @@ fun DatasetsScreen(container: AppContainer) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("扫码导入 PC 标注", fontSize = 13.sp)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        captureBundles = withContext(Dispatchers.IO) { DatasetCapture.listBundles(context) }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("已录采集包")
             }
 
             if (datasets.isEmpty()) {
@@ -347,6 +391,35 @@ fun DatasetsScreen(container: AppContainer) {
         }
     }
 
+    captureBundles?.let { bundles ->
+        AlertDialog(
+            onDismissRequest = { if (!captureExport.busy) captureBundles = null },
+            title = { Text("已录采集包") },
+            text = {
+                if (bundles.isEmpty()) {
+                    Text("完成一次录像后即可在这里导出。")
+                } else {
+                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                        bundles.forEach { directory ->
+                            TextButton(
+                                enabled = !captureExport.busy,
+                                onClick = { captureExport.launch(directory) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(directory.name)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !captureExport.busy, onClick = { captureBundles = null }) {
+                    Text(if (captureExport.busy) "正在导出…" else "关闭")
+                }
+            }
+        )
+    }
+
     if (showQrScanner) {
         QrScannerDialog(
             onDismiss = { showQrScanner = false },
@@ -465,6 +538,10 @@ private fun DatasetEditorView(
     var allowGarage by remember(initialDraft) { mutableStateOf(initialDraft.allowGarageInherit) }
     var videoUri by remember(initialDraft) { mutableStateOf(initialDraft.videoUri) }
     var videoPathHint by remember(initialDraft) { mutableStateOf(initialDraft.videoPathHint) }
+    val captureDirectory = remember(videoUri) {
+        videoUri?.takeIf { it.scheme == "file" }?.path?.let { DatasetCapture.bundleDirectory(context, File(it)) }
+    }
+    val captureExport = rememberCaptureExport()
     var labels by remember(initialDraft) { mutableStateOf(initialDraft.labels) }
     var needReextract by remember(initialDraft) { mutableStateOf(initialDraft.labelsOrVideoModified) }
 
@@ -713,6 +790,14 @@ private fun DatasetEditorView(
                     color = if (videoUri != null) AccentCyan else WarnAmber,
                     fontSize = 11.sp
                 )
+                if (captureDirectory != null) {
+                    OutlinedButton(
+                        enabled = !captureExport.busy,
+                        onClick = { captureExport.launch(captureDirectory) }
+                    ) {
+                        Text(if (captureExport.busy) "正在导出…" else "导出采集包")
+                    }
+                }
             }
         }
 
@@ -1217,7 +1302,7 @@ private fun DatasetEditorView(
 
     if (showRecorderDialog) {
         VideoRecorderDialog(
-            outputFile = remember(name) { container.createDatasetVideoOutputFile(name.ifBlank { "dataset" }) },
+            newOutputFile = { container.createDatasetVideoOutputFile(name.ifBlank { "dataset" }) },
             onDismiss = { showRecorderDialog = false },
             onRecorded = { file, marks, memos ->
                 videoUri = Uri.fromFile(file)
@@ -1305,7 +1390,7 @@ private enum class RecordingAudioMode(val label: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoRecorderDialog(
-    outputFile: File,
+    newOutputFile: () -> File,
     onDismiss: () -> Unit,
     onRecorded: (File, List<Pair<Double, CommandType>>, List<VoiceMemoEntry>) -> Unit
 ) {
@@ -1326,6 +1411,17 @@ private fun VideoRecorderDialog(
         )
     }
     var audioMode by remember { mutableStateOf(RecordingAudioMode.VOICE_MEMOS) }
+    var captureWifi by remember { mutableStateOf(false) }
+    var captureBle by remember { mutableStateOf(false) }
+    val locationPermissions = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    var hasPreciseLocation by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED)
+    }
+    val sensorPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasPreciseLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMicPerm = granted
     }
@@ -1339,13 +1435,13 @@ private fun VideoRecorderDialog(
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var videoCaptureRef by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var activeCapture by remember { mutableStateOf<DatasetCapture?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var isFinalizing by remember { mutableStateOf(false) }
     var dialogActive by remember { mutableStateOf(true) }
     var recordingError by remember { mutableStateOf<String?>(null) }
     var elapsedSec by remember { mutableIntStateOf(0) }
-    var recordStartMs by remember { mutableStateOf(0L) }
-    var recordedMarks by remember { mutableStateOf<List<Pair<Double, CommandType>>>(emptyList()) }
+    var recordedMarks by remember { mutableStateOf<List<Pair<Long, CommandType>>>(emptyList()) }
 
     // 采集端水平/垂直姿态（录制前调平 + 录制中十字参考线）
     val orientationHelper = remember { OrientationSensorHelper(context) }
@@ -1377,6 +1473,7 @@ private fun VideoRecorderDialog(
     DisposableEffect(Unit) {
         onDispose {
             dialogActive = false
+            activeCapture?.abort()
             runCatching { activeRecording?.stop() }
             runCatching { cameraProviderRef?.unbindAll() }
         }
@@ -1651,6 +1748,45 @@ private fun VideoRecorderDialog(
                         fontSize = 12.sp
                     )
                 }
+                if (!isRecording) {
+                    Text(
+                        "随录像保存姿态和惯性数据，定位按系统权限采集",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!hasPreciseLocation) {
+                            OutlinedButton(onClick = { sensorPermLauncher.launch(locationPermissions) }) {
+                                Text("授权定位")
+                            }
+                        }
+                        FilterChip(
+                            selected = captureWifi,
+                            onClick = {
+                                captureWifi = !captureWifi
+                                if (captureWifi && !hasPreciseLocation) sensorPermLauncher.launch(locationPermissions)
+                            },
+                            label = { Text("Wi-Fi 观测") }
+                        )
+                        FilterChip(
+                            selected = captureBle,
+                            onClick = {
+                                captureBle = !captureBle
+                                if (captureBle) {
+                                    val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+                                    } else {
+                                        locationPermissions
+                                    }
+                                    if (permissions.any {
+                                        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                                    }) sensorPermLauncher.launch(permissions)
+                                }
+                            },
+                            label = { Text("蓝牙观测") }
+                        )
+                    }
+                }
                 recordingError?.let { Text(it, color = WarnAmber, fontSize = 12.sp) }
 
                 if (isRecording && !isFinalizing) {
@@ -1673,9 +1809,8 @@ private fun VideoRecorderDialog(
                             OutlinedButton(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 onClick = {
-                                    val sec = (((System.currentTimeMillis() - recordStartMs).coerceAtLeast(100L)) / 100.0).toInt() / 10.0
-                                    recordedMarks = recordedMarks + (sec to cmd)
-                                    Toast.makeText(context, "已标记${btnLabel} · ${sec}s", Toast.LENGTH_SHORT).show()
+                                    recordedMarks = recordedMarks + (SystemClock.elapsedRealtimeNanos() to cmd)
+                                    Toast.makeText(context, "已标记$btnLabel", Toast.LENGTH_SHORT).show()
                                 }
                             ) {
                                 Text(btnLabel, fontSize = 12.sp, maxLines = 1, softWrap = false)
@@ -1712,39 +1847,70 @@ private fun VideoRecorderDialog(
                                     return@Button
                                 }
                                 val recognizeMemos = audioMode == RecordingAudioMode.VOICE_MEMOS && micGranted
-                                val opts = FileOutputOptions.Builder(outputFile).build()
                                 recordingError = null
                                 recordedMarks = emptyList()
-                                recordStartMs = System.currentTimeMillis()
                                 runCatching {
+                                    val outputFile = newOutputFile()
+                                    val session = DatasetCapture(
+                                        context, outputFile, SystemClock.elapsedRealtimeNanos(),
+                                        audioMode.name.lowercase(), captureWifi, captureBle
+                                    )
+                                    activeCapture = session
+                                    val opts = FileOutputOptions.Builder(outputFile).build()
                                     val pending = vc.output.prepareRecording(context, opts)
                                     if (captureAudio) pending.withAudioEnabled()
                                     activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
-                                        if (event is VideoRecordEvent.Finalize && dialogActive) {
+                                        if (!dialogActive) return@start
+                                        val now = SystemClock.elapsedRealtimeNanos()
+                                        val duration = event.recordingStats.recordedDurationNanos
+                                        when (event) {
+                                            is VideoRecordEvent.Start -> session.recordStart(now)
+                                            is VideoRecordEvent.Status -> session.recordProgress(now, duration)
+                                        }
+                                        if (event is VideoRecordEvent.Finalize) {
                                             activeRecording = null
-                                            isRecording = false
-                                            isFinalizing = false
+                                            isFinalizing = true
+                                            session.stopSampling(now)
                                             if (recognizeMemos) voiceMemoHelper.stop()
                                             val audio = event.recordingStats.audioStats
-                                            when {
-                                                event.hasError() -> {
-                                                    AppLogManager.e("VideoRecorderDialog", "录像结束异常: ${event.error}", event.cause)
-                                                    recordingError = "录制失败（错误 ${event.error}），请重试"
+                                            recordingError = when {
+                                                event.hasError() -> "录制失败（错误 ${event.error}），请重试"
+                                                captureAudio && !audio.hasAudio() ->
+                                                    "原声未录入，请检查麦克风权限和系统麦克风开关后重录"
+                                                else -> null
+                                            }
+                                            if (recordingError != null) {
+                                                AppLogManager.e("VideoRecorderDialog", "录制未采用，录像错误 ${event.error}，音频状态 ${audio.audioState}", event.cause)
+                                                session.abort()
+                                                activeCapture = null
+                                                isRecording = false
+                                                isFinalizing = false
+                                            } else {
+                                                val marks = recordedMarks.map { (timestamp, command) ->
+                                                    session.timeline.videoSeconds(timestamp, duration) to command
                                                 }
-                                                captureAudio && !audio.hasAudio() -> {
-                                                    AppLogManager.e("VideoRecorderDialog", "原声录制异常: ${audio.audioState}", audio.errorCause)
-                                                    recordingError = "原声未录入，请检查麦克风权限和系统麦克风开关后重录"
-                                                }
-                                                else -> {
-                                                    val memos = if (recognizeMemos) voiceMemoHelper.memos.value else emptyList()
-                                                    onRecorded(outputFile, recordedMarks, memos)
+                                                val memos = if (recognizeMemos) voiceMemoHelper.memos.value.map { memo ->
+                                                    val timestamp = session.requestedNs + (memo.videoSeconds * 1_000_000_000).toLong()
+                                                    memo.copy(videoSeconds = session.timeline.videoSeconds(timestamp, duration))
+                                                } else emptyList()
+                                                session.finish(duration) { saved ->
+                                                    if (!dialogActive) return@finish
+                                                    activeCapture = null
+                                                    isRecording = false
+                                                    isFinalizing = false
+                                                    if (!saved) {
+                                                        Toast.makeText(context, "视频已保存，传感器记录写入失败", Toast.LENGTH_LONG).show()
+                                                    }
+                                                    onRecorded(outputFile, marks, memos)
                                                 }
                                             }
                                         }
                                     }
                                     isRecording = true
-                                    if (recognizeMemos) voiceMemoHelper.start(recordStartMs)
+                                    if (recognizeMemos) voiceMemoHelper.start(session.requestedNs / 1_000_000L)
                                 }.onFailure { error ->
+                                    activeCapture?.abort()
+                                    activeCapture = null
                                     AppLogManager.e("VideoRecorderDialog", "无法开始录制", error)
                                     recordingError = if (captureAudio) {
                                         "无法开启原声录制，请检查麦克风权限后重试"
@@ -1754,6 +1920,7 @@ private fun VideoRecorderDialog(
                                 }
                             } else {
                                 isFinalizing = true
+                                activeCapture?.stopSampling()
                                 activeRecording?.stop()
                             }
                         },
