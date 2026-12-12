@@ -11,9 +11,9 @@ enum class CommandType(
     val ttsText: String,
     val verifySpeechText: String
 ) {
-    LEFT_TURN("LEFT_TURN", "L", "左转", "前方左转", "左转指令"),
-    RIGHT_TURN("RIGHT_TURN", "R", "右转", "前方右转", "右转指令"),
-    STRAIGHT("STRAIGHT", "S", "直行", "前方直行", "直行指令"),
+    LEFT_TURN("LEFT_TURN", "L", "左转", "左转", "左转指令"),
+    RIGHT_TURN("RIGHT_TURN", "R", "右转", "右转", "右转指令"),
+    STRAIGHT("STRAIGHT", "S", "直行", "直行", "直行指令"),
     CANCEL("CANCEL", "C", "取消", "已取消", "取消指令"),
     NONE("NONE", "N", "不提示", "", "无动作静默");
 

@@ -1,6 +1,7 @@
 package com.tsl.fsd.visionlab
 
 import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
+import com.tsl.fsd.visionlab.camera.CameraCalibration
 import com.tsl.fsd.visionlab.model.BeaconType
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoFence
@@ -65,6 +66,34 @@ class SceneDatasetBeaconLinkTest {
             ),
             createdAtMs = 1000L
         )
+    }
+
+    @Test
+    fun cameraCalibrationSurvivesRouteSaveAndReload() {
+        val store = RoutePackStore(tempFolder.newFolder("camera"))
+        val camera = CameraCalibration(LensType.LENS_1X, "test", "0", null, 1000)
+        store.savePack(dummyDataset("camera", "route").copy(calibration = camera))
+        val saved = store.loadAllPacks().single()
+        assertEquals(camera, saved.calibration)
+        assertTrue(camera.matches(saved.lens, saved.calibration))
+        assertFalse(camera.copy(cameraId = "2").matches(saved.lens, saved.calibration))
+        assertFalse(camera.copy(physicalId = "3").matches(saved.lens, saved.calibration))
+        assertFalse(camera.copy(zoomMilli = 800).matches(saved.lens, saved.calibration))
+        assertFalse(camera.copy(model = "other").matches(saved.lens, saved.calibration))
+    }
+
+    @Test
+    fun dedicatedWideCameraAtNativeZoomCannotMatchMainCamera() {
+        val wide = CameraCalibration(LensType.LENS_0_5X, "test", "0", "2", 1000)
+        val main = CameraCalibration(LensType.LENS_1X, "test", "0", null, 1000)
+        assertFalse(main.matches(wide.lens, wide))
+        assertFalse(wide.matches(main.lens, main))
+        assertFalse(wide.matches(main.lens, null))
+        assertTrue(wide.matches(wide.lens, null))
+        val json = org.json.JSONObject().put(CameraCalibration.KEY, wide.toJson())
+        assertEquals(wide, CameraCalibration.read(json))
+        json.getJSONObject(CameraCalibration.KEY).remove("physical_id")
+        assertTrue(runCatching { CameraCalibration.read(json) }.isFailure)
     }
 
     @Test

@@ -3,8 +3,7 @@ package com.tsl.fsd.visionlab
 import android.content.Context
 import android.net.Uri
 import com.tsl.fsd.visionlab.engine.DecisionOutput
-import com.tsl.fsd.visionlab.engine.FrameInput
-import com.tsl.fsd.visionlab.engine.FrameSignatureAnalyzer
+import com.tsl.fsd.visionlab.camera.CameraCalibration
 import com.tsl.fsd.visionlab.engine.HybridVisualEngine
 import com.tsl.fsd.visionlab.engine.IlluminationMetrics
 import com.tsl.fsd.visionlab.engine.MultiPackMatchInput
@@ -17,6 +16,7 @@ import com.tsl.fsd.visionlab.engine.SelfCheckResult
 import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.engine.VisionStateMachine
 import com.tsl.fsd.visionlab.engine.VisualMatchInput
+import com.tsl.fsd.visionlab.engine.VisualHit
 import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.gateway.CommandDispatcher
 import com.tsl.fsd.visionlab.logging.AppLogManager
@@ -27,6 +27,7 @@ import com.tsl.fsd.visionlab.model.GeoState
 import com.tsl.fsd.visionlab.model.IndoorBeaconFence
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.recorder.DatasetCapture
 import com.tsl.fsd.visionlab.model.RouteDefinition
 import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import com.tsl.fsd.visionlab.model.SessionInfo
@@ -56,14 +57,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-enum class SimScenario(val id: String, val label: String) {
-    HOME("home", "小区东门 · 允许左转"),
-    GARAGE("garage", "公司地库 · 入库 GPS 失锁"),
-    REVERSE("reverse", "反方向经过同一入口"),
-    STRANGER("stranger", "陌生地库 · 相似柱号"),
-    UNKNOWN("unknown", "地库未知点冷启动")
-}
-
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -89,10 +82,34 @@ class AppContainer(context: Context) {
     private val _yoloDetections = MutableStateFlow<List<YoloDetection>>(emptyList())
     val yoloDetections: StateFlow<List<YoloDetection>> = _yoloDetections.asStateFlow()
 
+    private val _visualHit = MutableStateFlow<VisualHit?>(null)
+    val visualHit: StateFlow<VisualHit?> = _visualHit.asStateFlow()
+
+    // 目标检测开关：开启才跑 YOLO 并画框，日常识别关掉可省算力
+    private val _observationEnabled = MutableStateFlow(true)
+    val observationEnabled: StateFlow<Boolean> = _observationEnabled.asStateFlow()
+
     private val _orbReady = MutableStateFlow(orbEngine.init())
     val orbReady: StateFlow<Boolean> = _orbReady.asStateFlow()
 
-    private val _orbRoutePacks = MutableStateFlow<List<OrbRoutePack>>(routePackStore.loadAllPacks())
+    @Volatile private var legacyMainOnly = false
+    private val _orbRoutePacks = MutableStateFlow<List<OrbRoutePack>>(loadRoutePacks())
+
+    private fun loadRoutePacks() = routePackStore.loadAllPacks().map(::resolvePackLens)
+
+    private fun resolvePackLens(pack: OrbRoutePack): OrbRoutePack {
+        if (pack.calibration != null) return pack
+        val (actual, calibration) = runCatching {
+            DatasetCapture.recordedCamera(appContext, File(pack.videoPath), legacyMainOnly)
+        }.getOrElse { return pack.copy(enabled = false) } ?: return pack
+        return pack.copy(lens = actual, calibration = calibration, labels = pack.labels.map { it.copy(lens = actual.wireName) })
+    }
+
+    fun confirmLegacyMainCamera() {
+        if (legacyMainOnly) return
+        legacyMainOnly = true
+        _orbRoutePacks.value = _orbRoutePacks.value.map(::resolvePackLens)
+    }
     val orbRoutePacks: StateFlow<List<OrbRoutePack>> = _orbRoutePacks.asStateFlow()
 
     private val _beaconGroups = MutableStateFlow<List<BeaconGroup>>(routePackStore.loadAllBeaconGroups())
@@ -144,12 +161,6 @@ class AppContainer(context: Context) {
     private val _selfCheckResults = MutableStateFlow<List<SelfCheckResult>>(emptyList())
     val selfCheckResults: StateFlow<List<SelfCheckResult>> = _selfCheckResults.asStateFlow()
 
-    private val _simScenario = MutableStateFlow(SimScenario.HOME)
-    val simScenario: StateFlow<SimScenario> = _simScenario.asStateFlow()
-
-    private val _simStepIndex = MutableStateFlow(0)
-    val simStepIndex: StateFlow<Int> = _simStepIndex.asStateFlow()
-
     val gpsSnapshot: StateFlow<GpsSnapshot> = locationTracker.snapshot
     val indoorScanSnapshot: StateFlow<IndoorScanSnapshot> = indoorBeaconScanner.snapshot
     private val _matchedIndoorBeaconText = MutableStateFlow<String?>(null)
@@ -164,13 +175,22 @@ class AppContainer(context: Context) {
     private var lastVisualLockedRouteKey: String? = null
     private var lastActivationVoiceAtMs: Long = 0L
 
-    fun setLens(lens: LensType) {
-        _selectedLens.value = lens
+    @Volatile private var activeCamera: CameraCalibration? = null
+    var lastBoundCamera: CameraCalibration? = null
+        private set
+
+    fun bindRecognitionCamera(camera: CameraCalibration?) {
+        activeCamera = null
         stateMachine.resetSession()
-        _decision.value = DecisionOutput(
-            geoState = _decision.value.geoState,
-            suppressReason = if (lens == LensType.LENS_0_5X) "lens_unverified" else "已切换至 1x 已验镜头"
-        )
+        _visualHit.value = null
+        _yoloDetections.value = emptyList()
+        _matchedIndoorBeaconText.value = null
+        _decision.value = DecisionOutput(suppressReason = "等待镜头就绪")
+        if (camera != null) {
+            _selectedLens.value = camera.lens
+            lastBoundCamera = camera
+        }
+        activeCamera = camera
     }
 
     fun setDetectionEnabled(enabled: Boolean) {
@@ -178,6 +198,8 @@ class AppContainer(context: Context) {
         AppLogManager.i("AppContainer", if (enabled) "开启实时视频检测" else "暂停实时视频检测")
         if (!enabled) {
             _lastOrbStats.value = "视频检测已手动暂停"
+            _visualHit.value = null
+            _yoloDetections.value = emptyList()
         }
     }
 
@@ -265,6 +287,7 @@ class AppContainer(context: Context) {
         existingPackId: String? = null,
         datasetName: String,
         videoUri: Uri,
+        declaredLens: LensType?,
         videoPathHint: String = "",
         labels: List<LabelEntry>,
         approach: String = "南向北",
@@ -281,6 +304,16 @@ class AppContainer(context: Context) {
         ioScope.launch {
             val gps = gpsSnapshot.value
             val existing = existingPackId?.let { id -> _orbRoutePacks.value.firstOrNull { it.packId == id } }
+            val sameVideo = existing?.takeIf { it.videoPath == videoPathHint }
+            val recorded = runCatching { recordedCamera(videoUri) }.getOrElse {
+                withContext(Dispatchers.Main) { onComplete(Result.failure(IllegalArgumentException("采集镜头信息无效，请核对原视频"))) }
+                return@launch
+            }
+            val sourceLens = recorded?.first ?: sameVideo?.lens ?: declaredLens
+            if (sourceLens == null) {
+                withContext(Dispatchers.Main) { onComplete(Result.failure(IllegalArgumentException("请选择视频采集倍率"))) }
+                return@launch
+            }
             val fence = recordedFence ?: existing?.fence ?: if (gps.isFresh()) {
                 GeoFence(gps.lat, gps.lon, 150.0)
             } else {
@@ -298,7 +331,8 @@ class AppContainer(context: Context) {
                 allowGarageInherit = allowGarageInherit,
                 approach = approach,
                 lighting = lighting,
-                lens = _selectedLens.value,
+                lens = sourceLens,
+                calibration = recorded?.second ?: sameVideo?.calibration,
                 onnxEngine = onnxVisualEngine,
                 enableSemanticExport = enableSemanticExport,
                 voiceMemos = voiceMemos,
@@ -316,7 +350,7 @@ class AppContainer(context: Context) {
                     }
                 }
                 _orbReady.value = orbEngine.isReady
-                _orbRoutePacks.value = routePackStore.loadAllPacks()
+                _orbRoutePacks.value = loadRoutePacks()
                 _scenes.value = routePackStore.loadAllScenes()
                 _lastOrbStats.value = "数据集「${pack.displayName}」已保存: ${pack.keyframes.size} 关键帧"
                 AppLogManager.i(
@@ -340,7 +374,7 @@ class AppContainer(context: Context) {
         allowGarageInherit: Boolean
     ): OrbRoutePack? {
         val updated = routePackStore.updateDatasetMetadata(packId, newName, approach, lighting, allowGarageInherit)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         stateMachine.resetSession()
         if (updated != null) {
             AppLogManager.i("AppContainer", "更新数据集信息: ${updated.displayName} ($packId)")
@@ -355,7 +389,7 @@ class AppContainer(context: Context) {
         ioScope.launch {
             val result = routePackStore.enrichPackWithDlFeatures(appContext, packId, onnxVisualEngine)
             result.onSuccess { updated ->
-                _orbRoutePacks.value = routePackStore.loadAllPacks()
+                _orbRoutePacks.value = loadRoutePacks()
                 stateMachine.resetSession()
                 AppLogManager.i("AppContainer", "补提 M5 深度特征成功: ${updated.displayName} (${updated.dlSummary()})")
             }.onFailure { err ->
@@ -382,6 +416,11 @@ class AppContainer(context: Context) {
         ioScope.launch {
             onnxModelManager.setNnapiEnabled(enabled)
         }
+    }
+
+    fun setObservationEnabled(enabled: Boolean) {
+        _observationEnabled.value = enabled
+        if (!enabled) _yoloDetections.value = emptyList()
     }
 
     fun setYoloAssistEnabled(enabled: Boolean) {
@@ -411,7 +450,7 @@ class AppContainer(context: Context) {
 
     fun deleteDataset(packId: String) {
         routePackStore.deleteDataset(packId)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
         AppLogManager.i("AppContainer", "已删除数据集: $packId")
@@ -419,13 +458,13 @@ class AppContainer(context: Context) {
 
     fun toggleOrbPackEnabled(packId: String, enabled: Boolean) {
         routePackStore.togglePackEnabled(packId, enabled)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         stateMachine.resetSession()
     }
 
     fun deleteOrbPack(packId: String) {
         routePackStore.deletePack(packId)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         stateMachine.resetSession()
     }
 
@@ -436,14 +475,14 @@ class AppContainer(context: Context) {
 
     fun updatePackIndoorFence(packId: String, fence: IndoorBeaconFence) {
         routePackStore.updateIndoorFence(packId, fence)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
     }
 
     fun updateSceneIndoorFence(routeId: String, fence: IndoorBeaconFence) {
         routePackStore.updateSceneIndoorFence(routeId, fence)
-        _orbRoutePacks.value = routePackStore.loadAllPacks()
+        _orbRoutePacks.value = loadRoutePacks()
         _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
     }
@@ -483,7 +522,7 @@ class AppContainer(context: Context) {
             )
             result.onSuccess { pack ->
                 _orbReady.value = orbEngine.isReady
-                _orbRoutePacks.value = routePackStore.loadAllPacks()
+                _orbRoutePacks.value = loadRoutePacks()
                 _scenes.value = routePackStore.loadAllScenes()
                 _lastMatchedPackLabel.value = pack.displayName
                 _lastOrbStats.value = "已发布 ${pack.displayName}: ${pack.keyframes.size} 关键帧 / ${pack.totalKeypoints()} ORB特征点"
@@ -520,9 +559,14 @@ class AppContainer(context: Context) {
         _sessions.value = recorder.listSessions()
     }
 
-    fun onCameraYPlaneFrame(yPlane: ByteBuffer, width: Int, height: Int, rowStride: Int) {
+    fun recordedCamera(uri: Uri) = if (uri.scheme == "file") {
+        uri.path?.let { DatasetCapture.recordedCamera(appContext, File(it), legacyMainOnly) }
+    } else null
+
+    fun onCameraYPlaneFrame(yPlane: ByteBuffer, width: Int, height: Int, rowStride: Int, camera: CameraCalibration) {
+        if (activeCamera !== camera) return
+        val lens = camera.lens
         val gps = gpsSnapshot.value
-        val lens = _selectedLens.value
         val now = System.currentTimeMillis()
         if (_isRecording.value) {
             recorder.appendTelemetry(now, lens, gps.valid, gps.lat, gps.lon, gps.accuracyM)
@@ -549,7 +593,7 @@ class AppContainer(context: Context) {
             val effectiveIndoor = RoutePackStore.resolveEffectiveIndoorFence(scene, groups)
             scene.datasetIds.mapNotNull { dsId ->
                 val pack = allPacksById[dsId]
-                if (pack != null && pack.enabled && pack.lens == lens) {
+                if (pack != null && pack.enabled && camera.matches(pack.lens, pack.calibration)) {
                     val effectiveGeo = when {
                         scene.geoFence != null && scene.geoFence.radiusMeters > 0.0 -> scene.geoFence
                         pack.fence.radiusMeters > 0.0 -> pack.fence
@@ -605,17 +649,20 @@ class AppContainer(context: Context) {
             }
 
             if (candidateList.isEmpty()) {
+                _lastMatchedPackLabel.value = "已关联 ${sceneBoundCandidates.size} 个同镜头样本"
                 val out = DecisionOutput(
                     command = CommandType.NONE,
                     geoState = if (gpsEffectiveValid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
                     suppressReason = if (gpsEffectiveValid) "out_of_fence" else "gps_lost_unverified"
                 )
                 updateDecisionAndNotifyActivation(out, now)
+                _visualHit.value = null
                 _lastOrbStats.value = "OpenCV ORB | 等待接近已录制场景"
                 return
             }
 
             val cfg = gatewayConfig.value
+            val observe = _observationEnabled.value
             val hybrid = hybridEngine.matchAcrossPacks(
                 yPlane = yPlane,
                 width = width,
@@ -630,9 +677,10 @@ class AppContainer(context: Context) {
                 },
                 mode = cfg.visionBackendMode,
                 adaptiveLowLight = cfg.adaptiveLowLightEnabled,
-                yoloAssistEnabled = cfg.yoloAssistEnabled,
-                yoloTt100kEnabled = cfg.yoloTt100kEnabled
+                yoloAssistEnabled = cfg.yoloAssistEnabled && observe,
+                yoloTt100kEnabled = cfg.yoloTt100kEnabled && observe
             )
+            if (activeCamera !== camera) return
             _illumination.value = hybrid.illumination
             _yoloDetections.value = hybrid.yoloDetections
 
@@ -647,6 +695,7 @@ class AppContainer(context: Context) {
                     suppressReason = "ambiguous_conflict",
                     latencyMs = hybrid.latencyMs
                 )
+                _visualHit.value = null
                 return
             }
 
@@ -710,7 +759,15 @@ class AppContainer(context: Context) {
                     latencyMs = hybrid.latencyMs
                 )
             )
+            if (activeCamera !== camera) return
             updateDecisionAndNotifyActivation(out, now)
+            _visualHit.value = VisualHit(
+                region = detail?.hitRegion,
+                landmarkId = detail?.bestLandmarkId,
+                matchedBy = detail?.matchedBy ?: "NONE",
+                confidence = detail?.fusedConfidence ?: 0.0,
+                command = out.command
+            )
             if (out.command != CommandType.NONE) {
                 dispatcher.dispatch(
                     command = out.command,
@@ -729,30 +786,24 @@ class AppContainer(context: Context) {
             return
         }
 
-        // 无已绑定数据集时：给清晰状态提示 + 轻量状态机保活
-        val t0 = System.nanoTime()
-        val sig = FrameSignatureAnalyzer.computeSignature8x8(yPlane, width, height, rowStride)
-        val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
-        val out = stateMachine.processFrame(
-            FrameInput(
-                timestampMs = now,
-                signature = sig,
-                lens = lens,
-                lensVerified = lens == LensType.LENS_1X,
-                gpsValid = gpsEffectiveValid,
-                lat = gps.lat,
-                lon = gps.lon,
-                gpsAccuracyM = gps.accuracyM,
-                latencyMs = elapsedMs
-            )
-        )
-        _lastMatchedPackLabel.value = if (_orbRoutePacks.value.isEmpty()) "尚未建立数据集" else "场景尚未加入数据集"
+        if (activeCamera !== camera) return
+        val enabledPacks = activeScenes.flatMap { it.datasetIds }.mapNotNull(allPacksById::get).filter { it.enabled }
+        _lastMatchedPackLabel.value = when {
+            _orbRoutePacks.value.isEmpty() -> "尚未建立数据集"
+            sceneBoundCandidates.isNotEmpty() -> "ORB 未就绪"
+            enabledPacks.any { it.lens == lens } -> "倍率相同，摄像头配置不同"
+            enabledPacks.isNotEmpty() -> "当前 ${lens.wireName} 与样本镜头 ${enabledPacks.map { it.lens.wireName }.distinct().joinToString()} 不符"
+            else -> "启用场景没有可用样本"
+        }
         _lastOrbStats.value = if (_orbRoutePacks.value.isEmpty()) {
             "打开「路线」，选择场景并录制路线"
         } else {
             "已有 ${_orbRoutePacks.value.size} 个路线样本，请检查场景关联、启用状态和镜头"
         }
-        updateDecisionAndNotifyActivation(out, now)
+        _decision.value = DecisionOutput(suppressReason = _lastMatchedPackLabel.value.orEmpty())
+        _matchedIndoorBeaconText.value = null
+        _yoloDetections.value = emptyList()
+        _visualHit.value = null
     }
 
     @Synchronized
@@ -827,68 +878,6 @@ class AppContainer(context: Context) {
             }
         }
         noticeToSpeak?.let { (cat, msg) -> dispatcher.speakActivationNotice(cat, msg) }
-    }
-
-    fun selectSimScenario(scenario: SimScenario) {
-        _simScenario.value = scenario
-        resetSimulation()
-    }
-
-    fun resetSimulation() {
-        _simStepIndex.value = 0
-        stateMachine.resetSession()
-        lastGeoStateForVoice = GeoState.OUT_OF_FENCE
-        lastVisualLockedRouteKey = null
-        _decision.value = DecisionOutput(suppressReason = "仿真已重置，请点击前进一步")
-    }
-
-    fun stepSimulation() {
-        val scenario = _simScenario.value
-        val step = _simStepIndex.value
-        val lens = _selectedLens.value
-        val lensVerified = lens == LensType.LENS_1X
-        val now = System.currentTimeMillis() + step * 1000L
-
-        val frame: FrameInput = when (scenario) {
-            SimScenario.HOME -> when (step) {
-                0 -> FrameInput(now, ByteArray(64), lens, lensVerified, true, 31.2000, 121.4000, latencyMs = 12.4)
-                1 -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(20, 2), lens, lensVerified, true, 31.2304, 121.4737, latencyMs = 15.1)
-                else -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(100, 1), lens, lensVerified, true, 31.2304, 121.4737, latencyMs = 18.2)
-            }
-            SimScenario.GARAGE -> when (step) {
-                0 -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(10, 3), lens, lensVerified, true, 31.2400, 121.4800, latencyMs = 14.0)
-                1 -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(70, 2), lens, lensVerified, true, 31.2400, 121.4800, latencyMs = 16.3)
-                else -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(150, 1), lens, lensVerified, false, 0.0, 0.0, latencyMs = 19.5)
-            }
-            SimScenario.REVERSE -> when (step) {
-                0 -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(100, 1), lens, lensVerified, true, 31.2304, 121.4737, latencyMs = 14.8)
-                else -> FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(20, 2), lens, lensVerified, true, 31.2304, 121.4737, latencyMs = 16.0)
-            }
-            SimScenario.STRANGER ->
-                FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(150, 1), lens, lensVerified, true, 31.5000, 121.9000, latencyMs = 13.7)
-            SimScenario.UNKNOWN ->
-                FrameInput(now, FrameSignatureAnalyzer.makeSyntheticSignature(150, 1), lens, lensVerified, false, 0.0, 0.0, latencyMs = 13.2)
-        }
-
-        val out = stateMachine.processFrame(frame)
-        updateDecisionAndNotifyActivation(out, now)
-        _simStepIndex.value = (step + 1).coerceAtMost(3)
-
-        if (out.command != CommandType.NONE) {
-            dispatcher.dispatch(
-                command = out.command,
-                routeId = out.routeId,
-                routeVersion = out.routeVersion,
-                approach = out.approach,
-                lens = lens,
-                confidence = out.confidence,
-                matchedFrames = out.matchedFrames,
-                leadTimeMs = out.leadTimeMs,
-                geoState = out.geoState,
-                landmarkId = out.landmarkId,
-                latencyMs = out.latencyMs
-            )
-        }
     }
 
     fun selectVideoForAnnotation(uri: Uri) {

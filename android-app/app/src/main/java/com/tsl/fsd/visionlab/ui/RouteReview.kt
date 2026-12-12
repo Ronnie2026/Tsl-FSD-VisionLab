@@ -32,6 +32,7 @@ import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GeoFence
 import com.tsl.fsd.visionlab.model.LabelEntry
+import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.recorder.CaptureReferences
 import com.tsl.fsd.visionlab.recorder.DatasetCapture
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +63,16 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
     val dirty = uri != initial.videoUri || marks != initial.labels || exclusions != initial.excludedReferenceSignals
     val requestExit: () -> Unit = { if (dirty) confirmExit = true else onExit() }
     var readingReferences by remember(uri) { mutableStateOf(uri != null) }
+    var declaredLens by remember(uri) { mutableStateOf<LensType?>(null) }
+    var recordedLens by remember(uri) { mutableStateOf<LensType?>(null) }
     val references by produceState<CaptureReferences?>(null, uri) {
         value = null
+        recordedLens = withContext(Dispatchers.IO) {
+            uri?.let { runCatching { container.recordedCamera(it)?.first }.getOrNull() }
+                ?: container.orbRoutePacks.value.firstOrNull {
+                    uri == initial.videoUri && it.packId == initial.editingPackId
+                }?.lens
+        }
         value = withContext(Dispatchers.IO) {
             val current = uri ?: return@withContext null
             val path = current.path ?: return@withContext null
@@ -84,15 +93,19 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
     }
     val labelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { selected ->
         if (selected != null) scope.launch {
+            val targetVideo = uri
             runCatching {
-                withContext(Dispatchers.IO) {
+                val imported = withContext(Dispatchers.IO) {
                     val stream = checkNotNull(context.contentResolver.openInputStream(selected))
                     LabelEntry.parseFromJsonString(stream.bufferedReader().use { it.readText() })
                 }
-            }.onSuccess { imported ->
-                marks = (marks + imported).sortedBy { it.videoSeconds }
+                if (targetVideo != uri) return@launch
+                val merged = mergeRouteMarks(marks, imported)
+                val added = merged.size - marks.size
+                marks = merged
+                Toast.makeText(context, "新增 $added 条，跳过重复或相邻口令 ${imported.size - added} 条", Toast.LENGTH_SHORT).show()
             }.onFailure {
-                Toast.makeText(context, "无法读取标注文件", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "导入失败，请检查 JSON 格式和视频时间", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -132,7 +145,7 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
                     sessionId = "route_review",
                     routeId = initial.recordingScene?.sceneId ?: name.ifBlank { "route" },
                     scenario = "road_recording",
-                    lens = container.selectedLens.value.wireName,
+                    lens = (recordedLens ?: declaredLens)?.wireName.orEmpty(),
                     approach = approach,
                     videoSeconds = seconds,
                     replayStep = null,
@@ -147,6 +160,7 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
             },
             onSave = { showSave = true; saveError = null },
             referencesReady = !readingReferences,
+            onImport = { labelPicker.launch(arrayOf("application/json", "text/*")) },
             onSelectVideo = { videoPicker.launch(arrayOf("video/*")) },
             onExit = requestExit
         )
@@ -183,6 +197,23 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
             title = { Text("保存路线") },
             text = {
                 Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    if (source != null) {
+                        val known = recordedLens
+                        if (known != null) {
+                            Text("采集镜头 · ${known.wireName.replace('x', '×')}")
+                        } else {
+                            Text("视频缺少镜头记录，请选择拍摄倍率")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LensType.values().forEach { lens ->
+                                    FilterChip(selected = declaredLens == lens, onClick = { declaredLens = lens },
+                                        label = { Text(lens.wireName.replace('x', '×')) })
+                                }
+                            }
+                        }
+                    }
+                    if (marks.isNotEmpty() && marks.all { it.command == CommandType.NONE.wireName }) {
+                        Text("全部标注均为「不提示」，这条路线不会播报方向。", color = MaterialTheme.colorScheme.error)
+                    }
                     OutlinedTextField(name, { name = it }, label = { Text("走法名称") }, singleLine = true)
                     OutlinedTextField(approach, { approach = it }, label = { Text("来向（可选）") }, singleLine = true)
                     if (initial.recordingScene == null && initial.editingPackId == null && scenes.isNotEmpty()) {
@@ -197,7 +228,8 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
                 }
             },
             confirmButton = {
-                TextButton(enabled = !saving && name.isNotBlank(), onClick = {
+                TextButton(enabled = !saving && name.isNotBlank() &&
+                    (source == null || recordedLens != null || declaredLens != null), onClick = {
                     if (source == null && initial.editingPackId != null) {
                         val result = container.updateDatasetMetadata(
                             initial.editingPackId, name.trim(), approach, initial.lighting, initial.allowGarageInherit
@@ -209,6 +241,7 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
                             existingPackId = initial.editingPackId,
                             datasetName = name.trim(),
                             videoUri = source,
+                            declaredLens = declaredLens,
                             videoPathHint = source.path.orEmpty().takeIf { source.scheme == "file" } ?: source.toString(),
                             labels = marks,
                             approach = approach,
@@ -253,6 +286,7 @@ private fun RouteVideoReview(
     onMark: (CommandType, Long) -> Unit,
     onSave: () -> Unit,
     referencesReady: Boolean,
+    onImport: () -> Unit,
     onSelectVideo: () -> Unit,
     onExit: () -> Unit
 ) {
@@ -271,6 +305,17 @@ private fun RouteVideoReview(
     var targets by remember(uri) { mutableStateOf(emptyList<YoloDetection>()) }
     var confirmedFrame by remember(uri) { mutableIntStateOf(-1) }
     var manageSignals by remember { mutableStateOf(false) }
+
+    fun applyRate(media: MediaPlayer, speed: Float) {
+        val applied = runCatching {
+            media.playbackParams = media.playbackParams.setSpeed(speed)
+            media.playbackParams.speed
+        }.getOrNull()
+        rate = applied ?: runCatching { media.playbackParams.speed }.getOrDefault(1f)
+        if (applied == null || abs(rate - speed) > 0.01f) {
+            Toast.makeText(context, "无法切换到 ${speed}×，当前 ${rate}×", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun seek(newPosition: Int) {
         val target = newPosition.coerceIn(0, duration)
@@ -352,7 +397,7 @@ private fun RouteVideoReview(
                     TextButton(onClick = onExit) { Text("返回") }
                     drawTitle(Modifier.weight(1f).align(Alignment.CenterVertically))
                 }
-                if (references != null) TextButton(onClick = { pause(); manageSignals = true }) { Text("路线参考") }
+                if (references != null) TextButton(onClick = { pause(); manageSignals = true }) { Text("信标捕获") }
                 TextButton(onClick = {
                     showTargets = !showTargets
                     targets = emptyList()
@@ -363,7 +408,15 @@ private fun RouteVideoReview(
                     targets.isEmpty() -> "目标检测 · 0"
                     else -> "目标检测 · ${targets.size}"
                 }) }
-                Button(enabled = duration > 0 && marks.isNotEmpty() && referencesReady, onClick = { pause(); onSave() }) {
+                Button(enabled = duration > 0 && marks.isNotEmpty() && referencesReady, onClick = {
+                    pause()
+                    val beyondEnd = marks.count { (it.videoSeconds ?: 0.0) > duration / 1000.0 }
+                    if (beyondEnd > 0) {
+                        Toast.makeText(context, "有 $beyondEnd 条标注超出视频时长，请核对录像或删除超时标注", Toast.LENGTH_LONG).show()
+                    } else {
+                        onSave()
+                    }
+                }) {
                     Text("保存路线")
                 }
             }
@@ -397,7 +450,7 @@ private fun RouteVideoReview(
                                     seekTo(position.coerceAtLeast(1).coerceAtMost(duration))
                                     if (playing) {
                                         start()
-                                        runCatching { prepared.playbackParams = prepared.playbackParams.setSpeed(rate) }
+                                        applyRate(prepared, rate)
                                     }
                                 }
                                 setOnCompletionListener { playing = false; position = duration }
@@ -450,17 +503,35 @@ private fun RouteVideoReview(
                             ) { Text(command.labelZh) }
                         }
                     }
-                    marks.forEach { mark ->
+                    TextButton(onClick = { pause(); onImport() }) { Text("导入标注 JSON") }
+                    marks.forEachIndexed { index, mark ->
+                        var editing by remember(mark) { mutableStateOf(false) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { pause(); seek(((mark.videoSeconds ?: 0.0) * 1_000).roundToInt()) },
                                 contentPadding = PaddingValues(horizontal = 4.dp),
                                 modifier = Modifier.weight(1f)
-                            ) { Text("%.1fs %s".format(mark.videoSeconds ?: 0.0, mark.direction), maxLines = 1) }
-                            TextButton(
-                                onClick = { onMarks(marks - mark) },
-                                contentPadding = PaddingValues(0.dp)
-                            ) { Text("删除", maxLines = 1) }
+                            ) { Text("%.2fs".format(mark.videoSeconds ?: 0.0), maxLines = 1) }
+                            Box {
+                                TextButton(onClick = { pause(); editing = true }, contentPadding = PaddingValues(2.dp)) {
+                                    Text("${mark.direction} ▾")
+                                }
+                                DropdownMenu(expanded = editing, onDismissRequest = { editing = false }) {
+                                    listOf(CommandType.LEFT_TURN, CommandType.STRAIGHT, CommandType.RIGHT_TURN, CommandType.NONE).forEach { type ->
+                                        DropdownMenuItem(text = { Text(type.labelZh) }, onClick = {
+                                            editing = false
+                                            onMarks(marks.toMutableList().apply { this[index] = mark.withDirection(type) })
+                                        })
+                                    }
+                                    DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) }, onClick = {
+                                        editing = false
+                                        onMarks(marks.toMutableList().apply { removeAt(index) })
+                                    })
+                                }
+                            }
+                        }
+                        if (mark.landmarkNote.isNotBlank()) {
+                            Text(mark.landmarkNote, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -472,17 +543,17 @@ private fun RouteVideoReview(
                         if (playing) pause() else {
                             if (position >= duration) seek(0)
                             view?.start()
-                            runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(rate) } }
+                            player?.let { applyRate(it, rate) }
                             playing = true
                         }
                     }) { Text(if (playing) "暂停" else "播放") }
                     Box {
-                        TextButton(onClick = { rateMenu = true }) { Text("${rate}×") }
+                        TextButton(onClick = { rateMenu = true }) { Text(if (rate == 1f) "1×" else "${rate}×") }
                         DropdownMenu(expanded = rateMenu, onDismissRequest = { rateMenu = false }) {
-                            listOf(0.25f, 0.5f, 1f).forEach { speed ->
-                                DropdownMenuItem(text = { Text("${speed}×") }, onClick = {
-                                    rate = speed
-                                    if (playing) runCatching { player?.let { it.playbackParams = it.playbackParams.setSpeed(speed) } }
+                            listOf(0.25f, 0.5f, 0.8f, 1f).forEach { speed ->
+                                DropdownMenuItem(text = { Text(if (speed == 1f) "1×" else "${speed}×") }, onClick = {
+                                    val media = player
+                                    if (playing && media != null) applyRate(media, speed) else rate = speed
                                     rateMenu = false
                                 })
                             }
@@ -508,7 +579,7 @@ private fun RouteVideoReview(
     if (manageSignals && references != null) {
         AlertDialog(
             onDismissRequest = { manageSignals = false },
-            title = { Text("路线参考信号") },
+            title = { Text("信标捕获") },
             text = {
                 Column(Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())) {
                     if (references.signals.isEmpty()) Text("这段视频没有收到可审校的 Wi-Fi 或蓝牙信号。")

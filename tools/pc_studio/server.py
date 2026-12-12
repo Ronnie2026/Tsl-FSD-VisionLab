@@ -5,6 +5,7 @@ import argparse
 import json
 import socket
 import subprocess
+import sys
 import threading
 import urllib.parse
 from http import HTTPStatus
@@ -62,7 +63,13 @@ def detect_lan_ip() -> str:
     except Exception:
         pass
 
-    # 2. 跨平台兜底（Windows / 无 ifconfig 的 Linux）
+    # 2. Windows：按网卡别名排除 VPN/虚拟接口
+    if sys.platform == "win32":
+        ip = _windows_lan_ip()
+        if ip:
+            return ip
+
+    # 3. 跨平台兜底（无 ifconfig 的 Linux / Windows 枚举失败）
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
@@ -83,6 +90,37 @@ def detect_lan_ip() -> str:
 def get_subnet_prefix(ip: str) -> str:
     parts = ip.split(".")
     return ".".join(parts[:3]) if len(parts) == 4 else ""
+
+
+def _windows_lan_ip() -> str:
+    # Windows 上 VPN/TUN 虚拟网卡可能持有更低 metric 的默认路由，UDP 探测会误选它；
+    # 改为按网卡别名排除虚拟接口后优选 WLAN/以太网。
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command",
+             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+             "Get-NetIPAddress -AddressFamily IPv4 | Select-Object IPAddress,InterfaceAlias | ConvertTo-Json -Compress"],
+            text=True, encoding="utf-8", stderr=subprocess.DEVNULL, timeout=8)
+        items = json.loads(out)
+        if isinstance(items, dict):
+            items = [items]
+        candidates = []
+        for item in items:
+            ip = item.get("IPAddress", "")
+            alias = (item.get("InterfaceAlias") or "").lower()
+            if not _is_rfc1918(ip):
+                continue
+            if any(k in alias for k in ("vethernet", "wsl", "hyper-v", "virtual", "tap", "tailscale",
+                                        "clash", "loopback", "bluetooth", "vpn", "tun")):
+                continue
+            score = 3 if any(k in alias for k in ("wlan", "wi-fi", "ethernet", "以太网")) or alias.startswith("eth") else 1
+            candidates.append((score, ip))
+        if candidates:
+            candidates.sort(key=lambda x: x[0], reverse=True)
+            return candidates[0][1]
+    except Exception:
+        pass
+    return ""
 
 
 def load_latest_labels() -> List[Dict[str, Any]]:

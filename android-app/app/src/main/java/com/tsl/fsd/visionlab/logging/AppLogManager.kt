@@ -6,6 +6,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -29,6 +32,9 @@ object AppLogManager {
 
     private val lock = Any()
     private val recentLines = ArrayDeque<String>(MAX_RECENT_LINES)
+
+    private val _recentLineFlow = MutableStateFlow<List<String>>(emptyList())
+    val recentLineFlow: StateFlow<List<String>> = _recentLineFlow.asStateFlow()
 
     @Volatile
     private var logDir: File? = null
@@ -69,6 +75,7 @@ object AppLogManager {
             }
             logDir = dir
             recentLines.clear()
+            _recentLineFlow.value = emptyList()
         }
     }
 
@@ -211,6 +218,7 @@ object AppLogManager {
                 }
             }
             recentLines.clear()
+            _recentLineFlow.value = emptyList()
         }
         i(TAG, "已清空历史运行与崩溃日志")
     }
@@ -290,6 +298,7 @@ object AppLogManager {
             }
             recentLines.addLast(line)
         }
+        _recentLineFlow.value = recentLines.toList()
 
         val runtimeFile = File(dir, RUNTIME_LOG_NAME)
         runCatching {

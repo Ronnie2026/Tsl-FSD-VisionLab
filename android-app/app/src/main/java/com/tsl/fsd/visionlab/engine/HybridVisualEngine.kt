@@ -249,7 +249,8 @@ class HybridVisualEngine(
             isTriggerPoint = bestTpl?.isTriggerPoint ?: false,
             triggerCommand = bestTpl?.triggerCommand ?: CommandType.NONE,
             leadTimeMs = bestTpl?.leadTimeMs ?: 0,
-            matchedBy = bestMatchedBy
+            matchedBy = bestMatchedBy,
+            hitRegion = orbRes?.takeIf { it.bestLandmarkId == bestTpl?.id }?.hitRegion
         )
     }
 

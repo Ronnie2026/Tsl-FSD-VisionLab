@@ -79,7 +79,17 @@ data class HybridMatchDetail(
     val isTriggerPoint: Boolean,
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
-    val matchedBy: String
+    val matchedBy: String,
+    val hitRegion: NormRegion? = null
+)
+
+/** 当前帧的命中依据快照，供取景画面框选展示。region 为空表示全局相似度命中，无局部框。 */
+data class VisualHit(
+    val region: NormRegion?,
+    val landmarkId: String?,
+    val matchedBy: String,
+    val confidence: Double,
+    val command: CommandType
 )
 
 data class HybridEngineResult(

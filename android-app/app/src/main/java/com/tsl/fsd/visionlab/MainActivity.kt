@@ -129,11 +129,11 @@ private fun VisionLabApp(container: AppContainer) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 4.dp),
+                    .padding(start = 16.dp, end = 12.dp, bottom = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("VisionLab", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 23.sp)
+                Text("VisionLab", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (landscape) FloatingNavigation(tabs, currentTab, compact = true) { currentTab = it }
                 }
@@ -201,15 +201,15 @@ private fun FloatingNavigation(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (compact) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)),
+            .then(if (compact) Modifier else Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp)),
         contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = if (compact) 360.dp else 480.dp)
+                .widthIn(max = if (compact) 360.dp else 420.dp)
                 .fillMaxWidth()
-                .glassSurface(radius = 32.dp, elevation = 12.dp)
-                .padding(4.dp)
+                .glassSurface(radius = 24.dp, elevation = 12.dp)
+                .padding(3.dp)
                 .selectableGroup()
         ) {
             val tabWidth = maxWidth / tabs.size
@@ -218,7 +218,7 @@ private fun FloatingNavigation(
                     .align(Alignment.CenterStart)
                     .offset(x = tabWidth * selection)
                     .width(tabWidth)
-                    .height(if (compact) 44.dp else 52.dp)
+                    .height(40.dp)
                     .padding(horizontal = 3.dp)
                     .background(
                         Brush.verticalGradient(listOf(Color(0x507EB0F1), Color(0x2083B3F2))),
@@ -230,29 +230,17 @@ private fun FloatingNavigation(
                 tabs.forEachIndexed { index, tab ->
                     val selected = currentTab == index
                     val tint = if (selected) AccentCyan else TextSecondary
-                    val tabModifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = if (compact) 48.dp else 56.dp)
-                        .clip(CircleShape)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
-                    if (compact) {
-                        Row(
-                            modifier = tabModifier,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-                            Text(tab.label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        }
-                    } else {
-                        Column(
-                            modifier = tabModifier.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                            Text(tab.label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(CircleShape)
+                            .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) }),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                        Text(tab.label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }

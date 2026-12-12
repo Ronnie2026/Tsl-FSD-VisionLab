@@ -462,6 +462,12 @@ fun GatewayScreen(container: AppContainer) {
                 }
 
                 Text(
+                    "以上两项只在识别页「标记物」开启时推理并画框；日常识别关闭标记物可省算力，不影响 ORB 识别与提示。",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+
+                Text(
                     text = if (expandAdvancedDlModels) "▾ 收起高级模型替换" else "▸ 高级模型扩展（导入自定义 / TT100K .onnx，可选）",
                     color = AccentCyan,
                     fontSize = 12.sp,

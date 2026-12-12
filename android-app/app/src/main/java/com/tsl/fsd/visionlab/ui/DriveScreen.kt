@@ -3,30 +3,35 @@ package com.tsl.fsd.visionlab.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Paint
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,7 +39,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,18 +50,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,24 +72,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
-import com.tsl.fsd.visionlab.SimScenario
+import com.tsl.fsd.visionlab.camera.LensBinding
+import com.tsl.fsd.visionlab.camera.CameraCalibration
+import com.tsl.fsd.visionlab.camera.LensCameraResolver
 import com.tsl.fsd.visionlab.engine.DecisionOutput
 import com.tsl.fsd.visionlab.engine.IlluminationMetrics
+import com.tsl.fsd.visionlab.engine.VisualHit
 import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.model.CommandType
@@ -107,6 +117,7 @@ import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 import com.tsl.fsd.visionlab.ui.theme.glassSurface
 import java.util.concurrent.Executors
 
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 @Composable
 fun DriveScreen(
     container: AppContainer,
@@ -117,15 +128,12 @@ fun DriveScreen(
     val view = LocalView.current
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val previewFraction = if (config.screenHeightDp < 620) 0.47f else 0.54f
 
     val detectionEnabled by container.detectionEnabled.collectAsState()
     val selectedLens by container.selectedLens.collectAsState()
     val decision by container.decision.collectAsState()
     val gps by container.gpsSnapshot.collectAsState()
     val gatewayCfg by container.gatewayConfig.collectAsState()
-    val simScenario by container.simScenario.collectAsState()
-    val simStep by container.simStepIndex.collectAsState()
     val orbReady by container.orbReady.collectAsState()
     val orbPacks by container.orbRoutePacks.collectAsState()
     val scenes by container.scenes.collectAsState()
@@ -136,6 +144,8 @@ fun DriveScreen(
     val matchedBeacon by container.matchedIndoorBeaconText.collectAsState()
     val illumination by container.illumination.collectAsState()
     val yoloDetections by container.yoloDetections.collectAsState()
+    val visualHit by container.visualHit.collectAsState()
+    val observeBoxes by container.observationEnabled.collectAsState()
 
     // 行车检测期间保持屏幕常亮
     DisposableEffect(view, detectionEnabled) {
@@ -176,22 +186,122 @@ fun DriveScreen(
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var previewUseCase by remember { mutableStateOf<Preview?>(null) }
     var analysisUseCase by remember { mutableStateOf<ImageAnalysis?>(null) }
+    var lensStatus by remember { mutableStateOf("") }
     val rotation = rememberCameraDisplayRotation()
     var showDebug by remember { mutableStateOf(false) }
+    var showLogo by remember { mutableStateOf(true) }
+    var analysisFrame by remember { mutableStateOf(0 to 0) }
 
-    LaunchedEffect(selectedLens, cameraRef) {
-        runCatching { cameraRef?.cameraControl?.setZoomRatio(selectedLens.zoomRatio) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    fun bindLens(provider: ProcessCameraProvider, previewView: PreviewView, lens: LensType) {
+        fun doBind(binding: LensBinding) {
+            container.bindRecognitionCamera(null)
+            analysisUseCase = null
+            val targetRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
+            val previewBuilder = Preview.Builder()
+                .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                .setTargetRotation(targetRotation)
+            val analysisBuilder = ImageAnalysis.Builder()
+                .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setTargetRotation(targetRotation)
+                .setOutputImageRotationEnabled(true)
+            binding.physicalCameraId?.let {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(it)
+                    Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(it)
+                }
+            }
+            val preview = previewBuilder.build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+            val imageAnalysis = analysisBuilder.build()
+            val ready = java.util.concurrent.atomic.AtomicReference<CameraCalibration?>(null)
+            var lastAnalyzeMs = 0L
+            imageAnalysis.setAnalyzer(analysisExecutor) { image ->
+                val now = System.currentTimeMillis()
+                val calibration = ready.get()
+                if (calibration != null && now - lastAnalyzeMs >= 180L) {
+                    lastAnalyzeMs = now
+                    analysisFrame = image.width to image.height
+                    val yPlane = image.planes[0]
+                    container.onCameraYPlaneFrame(
+                        yPlane.buffer,
+                        image.width,
+                        image.height,
+                        yPlane.rowStride,
+                        calibration
+                    )
+                }
+                image.close()
+            }
+            provider.unbindAll()
+            val cam = provider.bindToLifecycle(lifecycleOwner, binding.selector, preview, imageAnalysis)
+            cameraRef = cam
+            previewUseCase = preview
+            analysisUseCase = imageAnalysis
+            lensStatus = "正在切换镜头"
+            val zoom = cam.cameraControl.setZoomRatio(binding.zoomRatio)
+            zoom.addListener({
+                if (analysisUseCase !== imageAnalysis) return@addListener
+                val calibration = runCatching {
+                    zoom.get()
+                    LensCameraResolver.calibration(cam.cameraInfo, binding)
+                }.getOrNull()
+                if (calibration == null) {
+                    if (binding.effectiveLens == LensType.LENS_0_5X) {
+                        runCatching { doBind(LensBinding(CameraSelector.DEFAULT_BACK_CAMERA, null, 1f, "0.5× 启动失败，保持 1×")) }
+                            .onFailure { lensStatus = "相机启动失败" }
+                    } else lensStatus = "主摄启动失败"
+                    return@addListener
+                }
+                container.bindRecognitionCamera(calibration)
+                lensStatus = binding.statusText
+                ready.set(calibration)
+                AppLogManager.i("DriveScreen", "镜头 ${binding.statusText} · 识别 ${binding.effectiveLens.wireName}")
+            }, ContextCompat.getMainExecutor(context))
+        }
+        val binding = LensCameraResolver.resolve(context, provider, lens)
+        runCatching { doBind(binding) }.onFailure { err ->
+            AppLogManager.e("DriveScreen", "镜头绑定失败 lens=${lens.wireName}", err)
+            if (lens == LensType.LENS_0_5X) {
+                runCatching {
+                    doBind(LensBinding(CameraSelector.DEFAULT_BACK_CAMERA, null, 1f, "0.5× 启动失败，保持 1×"))
+                }.onFailure {
+                    lensStatus = "相机启动失败"
+                    AppLogManager.e("DriveScreen", "CameraX 检测流绑定失败", it)
+                }
+            } else {
+                lensStatus = "相机启动失败"
+            }
+        }
+    }
+
+    LaunchedEffect(cameraProviderRef, previewViewRef) {
+        val provider = cameraProviderRef ?: return@LaunchedEffect
+        val previewView = previewViewRef ?: return@LaunchedEffect
+        // Only this model's legacy local captures have a verified vendor restriction.
+        if (Build.MODEL == "NX888J" &&
+            LensCameraResolver.resolve(context, provider, LensType.LENS_0_5X).effectiveLens == LensType.LENS_1X
+        ) container.confirmLegacyMainCamera()
+        bindLens(provider, previewView, selectedLens)
+    }
+
+    fun requestLens(lens: LensType) {
+        val provider = cameraProviderRef ?: return
+        bindLens(provider, previewViewRef ?: return, lens)
     }
     LaunchedEffect(rotation, previewUseCase, analysisUseCase) {
         previewUseCase?.targetRotation = rotation
         analysisUseCase?.targetRotation = rotation
     }
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
         onDispose {
+            analysisUseCase = null
+            container.bindRecognitionCamera(null)
             runCatching { cameraProviderRef?.unbindAll() }
             analysisExecutor.shutdown()
         }
@@ -219,55 +329,25 @@ fun DriveScreen(
                                 scaleType = PreviewView.ScaleType.FIT_CENTER
                                 setBackgroundColor(android.graphics.Color.BLACK)
                             }
+                            previewViewRef = previewView
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                             cameraProviderFuture.addListener({
-                                runCatching {
-                                    val cameraProvider = cameraProviderFuture.get()
-                                    cameraProviderRef = cameraProvider
-                                    val targetRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
-                                    val preview = Preview.Builder().setTargetRotation(targetRotation).build().also {
-                                        it.setSurfaceProvider(previewView.surfaceProvider)
-                                    }
-                                    val imageAnalysis = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .setTargetRotation(targetRotation)
-                                        .setOutputImageRotationEnabled(true)
-                                        .build()
-                                    var lastAnalyzeMs = 0L
-                                    imageAnalysis.setAnalyzer(analysisExecutor) { image ->
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastAnalyzeMs >= 180L) {
-                                            lastAnalyzeMs = now
-                                            val yPlane = image.planes[0]
-                                            container.onCameraYPlaneFrame(
-                                                yPlane.buffer,
-                                                image.width,
-                                                image.height,
-                                                yPlane.rowStride
-                                            )
-                                        }
-                                        image.close()
-                                    }
-
-                                    cameraProvider.unbindAll()
-                                    val cam = cameraProvider.bindToLifecycle(
-                                        lifecycleOwner,
-                                        CameraSelector.DEFAULT_BACK_CAMERA,
-                                        preview,
-                                        imageAnalysis
-                                    )
-                                    cameraRef = cam
-                                    previewUseCase = preview
-                                    analysisUseCase = imageAnalysis
-                                    runCatching { cam.cameraControl.setZoomRatio(selectedLens.zoomRatio) }
-                                }.onFailure { err ->
-                                    AppLogManager.e("DriveScreen", "CameraX 检测流绑定失败", err)
-                                }
+                                runCatching { cameraProviderRef = cameraProviderFuture.get() }
+                                    .onFailure { err -> AppLogManager.e("DriveScreen", "CameraX 初始化失败", err) }
                             }, ContextCompat.getMainExecutor(ctx))
                             previewView
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (observeBoxes && detectionEnabled && cameraRef != null) {
+                        DetectionOverlay(
+                            detections = yoloDetections,
+                            hit = visualHit,
+                            frameWidth = analysisFrame.first,
+                            frameHeight = analysisFrame.second,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier
@@ -327,6 +407,142 @@ fun DriveScreen(
                     )
                 }
 
+                // 状态信息以半透明小字贴在画面左上，不另占画面外的空间
+                if (hasCameraPerm) {
+                    val dispatchStatus = when {
+                        !gatewayCfg.externalDispatchEnabled -> "语音验证"
+                        gatewayCfg.dryRun -> "互通·模拟"
+                        else -> "指令外发"
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.TopStart)
+                            .padding(start = 10.dp, top = 26.dp)
+                            .background(Color(0x66000000), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = if (boundDatasetCount == 0) "还没有可识别的路线样本"
+                            else "${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}",
+                            color = Color(0xE6FFFFFF),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$activeSceneCount 场景 · $boundDatasetCount 样本 · $dispatchStatus",
+                            color = Color(0xB3FFFFFF),
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (boundDatasetCount == 0) {
+                            TextButton(
+                                onClick = onNavigateToScenes,
+                                modifier = Modifier.height(20.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp)
+                            ) {
+                                Text("去录制", fontSize = 10.sp, color = AccentCyan)
+                            }
+                        }
+                    }
+                }
+
+                // 镜头倍率与检测开关悬浮在取景区右上角，把下方空间留给视频
+                if (hasCameraPerm) {
+                    Column(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.glassSurface(16.dp).padding(horizontal = 4.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            QuickChip(
+                                selected = showLogo,
+                                onClick = { showLogo = !showLogo }
+                            ) { Text("LOGO", fontSize = 10.sp, maxLines = 1, color = if (showLogo) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = observeBoxes,
+                                onClick = { container.setObservationEnabled(!observeBoxes) }
+                            ) { Text("标记物", fontSize = 10.sp, maxLines = 1, color = if (observeBoxes) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = selectedLens == LensType.LENS_1X,
+                                onClick = { requestLens(LensType.LENS_1X) }
+                            ) { Text("1×", fontSize = 10.sp, maxLines = 1, color = if (selectedLens == LensType.LENS_1X) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = selectedLens == LensType.LENS_0_5X,
+                                onClick = { requestLens(LensType.LENS_0_5X) }
+                            ) { Text("0.5×", fontSize = 10.sp, maxLines = 1, color = if (selectedLens == LensType.LENS_0_5X) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = indoorMode,
+                                onClick = { container.setIndoorVisualTestMode(true) }
+                            ) { Text("纯视觉", fontSize = 10.sp, maxLines = 1, color = if (indoorMode) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = !indoorMode,
+                                onClick = { container.setIndoorVisualTestMode(false) }
+                            ) { Text("传感器", fontSize = 10.sp, maxLines = 1, color = if (!indoorMode) TextPrimary else TextSecondary) }
+                            QuickChip(
+                                selected = showDebug,
+                                onClick = { showDebug = !showDebug }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = if (showDebug) "关闭调试" else "开启调试",
+                                    tint = if (showDebug) TextPrimary else TextSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(24.dp)
+                                    .clip(CircleShape)
+                                    .clickable { container.setDetectionEnabled(!detectionEnabled) }
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (detectionEnabled) "暂停识别" else "开启识别",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        if (lensStatus.isNotEmpty()) {
+                            Text(lensStatus, color = TextSecondary, fontSize = 10.sp, maxLines = 1)
+                        }
+                        val hit = visualHit
+                        if (observeBoxes && hit?.landmarkId != null) {
+                            Text(
+                                text = if (hit.region != null) {
+                                    "命中 ${hit.landmarkId} · ${hit.matchedBy} ${(hit.confidence * 100).toInt()}%"
+                                } else {
+                                    "命中 ${hit.landmarkId} · ${hit.matchedBy}（全局相似度，无局部框）"
+                                },
+                                color = WarnAmber,
+                                fontSize = 10.sp,
+                                maxLines = 2,
+                                textAlign = TextAlign.End
+                            )
+                        }
+                    }
+                }
+
+                // LOGO 水印贴画面左下，转向横幅出现时被其遮住，不另占空间
+                if (hasCameraPerm && showLogo) {
+                    Text(
+                        text = "VisionLab",
+                        color = Color(0x8CFFFFFF),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 8.dp)
+                    )
+                }
+
                 // 大号通栏高对比度转向 HUD 横幅
                 if (decision.command != CommandType.NONE) {
                     val (hudBg, hudBorder, cmdIcon) = when (decision.command) {
@@ -378,16 +594,11 @@ fun DriveScreen(
         }
     }
 
-    val controls: @Composable () -> Unit = {
-        DriveStatusAndControls(
+    val debugPanel: @Composable () -> Unit = {
+        DriveDebugPanel(
             container = container,
-            detectionEnabled = detectionEnabled,
-            activeSceneCount = activeSceneCount,
-            boundDatasetCount = boundDatasetCount,
             totalDatasets = orbPacks.size,
             gatewayCfg = gatewayCfg,
-            selectedLens = selectedLens,
-            indoorMode = indoorMode,
             decision = decision,
             lastMatchedPackLabel = lastMatchedPackLabel,
             lastOrbStats = lastOrbStats,
@@ -396,53 +607,76 @@ fun DriveScreen(
             orbReady = orbReady,
             gps = gps,
             indoorScan = indoorScan,
-            matchedBeacon = matchedBeacon,
-            simScenario = simScenario,
-            simStep = simStep,
-            showDebug = showDebug,
-            onToggleDebug = { showDebug = !showDebug },
-            onNavigateToScenes = onNavigateToScenes
+            matchedBeacon = matchedBeacon
         )
     }
 
     if (isLandscape) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            cameraPreviewContent(Modifier.weight(1.6f).fillMaxHeight())
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        if (showDebug) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                controls()
+                cameraPreviewContent(Modifier.weight(1.6f).fillMaxHeight())
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    debugPanel()
+                }
             }
+        } else {
+            cameraPreviewContent(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 6.dp))
         }
     } else {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 5.dp, end = 16.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+        if (showDebug) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(start = 12.dp, top = 5.dp, end = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                cameraPreviewContent(
+                    Modifier.fillMaxWidth().height((config.screenHeightDp * 0.42f).coerceIn(200f, 420f).dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    debugPanel()
+                }
+            }
+        } else {
             cameraPreviewContent(
-                Modifier.fillMaxWidth().height((config.screenHeightDp * previewFraction).coerceIn(210f, 480f).dp)
+                Modifier.fillMaxSize().padding(start = 12.dp, top = 5.dp, end = 12.dp, bottom = 8.dp)
             )
-            controls()
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+// FilterChip/Surface(onClick) 自带 48dp 最小触控尺寸与 16dp 内边距，竖屏窄屏放不下整排控件，改用 foundation clickable 紧凑自绘 chip
 @Composable
-private fun DriveStatusAndControls(
+private fun QuickChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .height(24.dp)
+            .semantics { this.selected = selected }
+            .clip(CircleShape)
+            .background(if (selected) AccentCyan.copy(alpha = 0.28f) else Color.Transparent)
+            .border(1.dp, if (selected) AccentCyan else BorderLine, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+@Composable
+private fun DriveDebugPanel(
     container: AppContainer,
-    detectionEnabled: Boolean,
-    activeSceneCount: Int,
-    boundDatasetCount: Int,
     totalDatasets: Int,
     gatewayCfg: GatewayConfig,
-    selectedLens: LensType,
-    indoorMode: Boolean,
     decision: DecisionOutput,
     lastMatchedPackLabel: String?,
     lastOrbStats: String,
@@ -451,98 +685,40 @@ private fun DriveStatusAndControls(
     orbReady: Boolean,
     gps: GpsSnapshot,
     indoorScan: IndoorScanSnapshot,
-    matchedBeacon: String?,
-    simScenario: SimScenario,
-    simStep: Int,
-    showDebug: Boolean,
-    onToggleDebug: () -> Unit,
-    onNavigateToScenes: () -> Unit
+    matchedBeacon: String?
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().glassSurface(24.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.Center
+    val logLines by AppLogManager.recentLineFlow.collectAsState()
+    val logListState = rememberLazyListState()
+    LaunchedEffect(logLines.size) {
+        if (logLines.isNotEmpty()) logListState.animateScrollToItem(logLines.size - 1)
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().height(200.dp)
+            .background(CardDark, RoundedCornerShape(14.dp)).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        FilterChip(
-            selected = selectedLens == LensType.LENS_1X,
-            onClick = { container.setLens(LensType.LENS_1X) },
-            shape = CircleShape,
-            label = { Text("1×", maxLines = 1) }
-        )
-        FilterChip(
-            selected = selectedLens == LensType.LENS_0_5X,
-            onClick = { container.setLens(LensType.LENS_0_5X) },
-            shape = CircleShape,
-            label = { Text("0.5×", maxLines = 1) }
-        )
-        TextButton(
-            onClick = { container.setDetectionEnabled(!detectionEnabled) },
-            contentPadding = PaddingValues(horizontal = 8.dp)
+        Text("实时日志", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        LazyColumn(
+            state = logListState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Icon(
-                imageVector = if (detectionEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(if (detectionEnabled) "暂停" else "开启", maxLines = 1)
-        }
-    }
-
-    val dispatchStatus = when {
-        !gatewayCfg.externalDispatchEnabled -> "语音验证"
-        gatewayCfg.dryRun -> "互通 · 模拟"
-        else -> "指令外发"
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = if (boundDatasetCount == 0) "还没有可识别的路线样本" else decision.geoState.labelZh,
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = if (boundDatasetCount == 0) {
-                    "$activeSceneCount 个启用场景 · $dispatchStatus"
-                } else {
-                    "$activeSceneCount 个启用场景 · $boundDatasetCount 个路线样本 · $dispatchStatus"
-                },
-                color = if (gatewayCfg.externalDispatchEnabled) WarnAmber else TextSecondary,
-                fontSize = 12.sp
-            )
-        }
-        if (boundDatasetCount == 0) {
-            TextButton(onClick = onNavigateToScenes) {
-                Text("去录制", fontSize = 12.sp)
+            items(logLines) { line ->
+                Text(
+                    line,
+                    color = TextSecondary,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
-
-    Column {
-        HorizontalDivider(color = BorderLine.copy(alpha = 0.65f))
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .clickable(onClick = onToggleDebug).padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("诊断与仿真", color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Icon(
-                imageVector = if (showDebug) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (showDebug) "收起诊断" else "展开诊断",
-                tint = TextSecondary
-            )
-        }
-        AnimatedVisibility(visible = showDebug) {
-            Column(
-                modifier = Modifier.fillMaxWidth().background(CardDark, RoundedCornerShape(18.dp)).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+    Column(
+        modifier = Modifier.fillMaxWidth().background(CardDark, RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
                 Text(
                     "${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}",
                     color = TextPrimary,
@@ -566,52 +742,72 @@ private fun DriveStatusAndControls(
                     )
                 }
                 Text(lastOrbStats, color = TextSecondary, fontSize = 12.sp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "跳过围栏直接纯视觉识别（室内桌面测试）",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = indoorMode,
-                        onCheckedChange = { container.setIndoorVisualTestMode(it) }
-                    )
-                }
                 Text(
                     text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
-                Text("离线状态机仿真步进：", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SimScenario.values().forEach { sc ->
-                        FilterChip(
-                            selected = simScenario == sc,
-                            onClick = { container.selectSimScenario(sc) },
-                            label = { Text(sc.label.substringBefore(" ·"), fontSize = 11.sp, maxLines = 1, softWrap = false) }
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        onClick = { container.stepSimulation() }
-                    ) {
-                        Text("前进一步 ($simStep)", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        onClick = { container.resetSimulation() }
-                    ) {
-                        Text("重置", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
+    }
+}
+
+/** 把检测框与命中区域画在取景画面上：青色=YOLO 目标，琥珀=与命中标地标相关，绿色=ORB 命中区域。 */
+@Composable
+private fun DetectionOverlay(
+    detections: List<YoloDetection>,
+    hit: VisualHit?,
+    frameWidth: Int,
+    frameHeight: Int,
+    modifier: Modifier = Modifier
+) {
+    val paint = remember {
+        Paint().apply {
+            isAntiAlias = true
+            setShadowLayer(4f, 0f, 1f, android.graphics.Color.BLACK)
+        }
+    }
+    Canvas(modifier) {
+        val image = fitCenterImageRect(size.width, size.height, frameWidth, frameHeight)
+        if (image.right <= image.left || image.bottom <= image.top) return@Canvas
+        paint.textSize = (size.width * 0.032f).coerceIn(20f, 44f)
+        val hitId = hit?.landmarkId?.lowercase()
+        detections.forEach { det ->
+            val box = mapYoloBox(image, det.cx, det.cy, det.width, det.height)
+            val label = det.label.lowercase()
+            val linked = hitId != null && det.confidence >= 0.40f &&
+                (hitId.contains(label) || label.contains(hitId))
+            drawRect(
+                color = if (linked) WarnAmber else AccentCyan,
+                topLeft = Offset(box.left, box.top),
+                size = Size(box.right - box.left, box.bottom - box.top),
+                style = Stroke(width = if (linked) 6f else 3f)
+            )
+            paint.color = if (linked) android.graphics.Color.rgb(255, 196, 60)
+            else android.graphics.Color.rgb(120, 230, 255)
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawText(
+                    "${det.label} ${(det.confidence * 100).toInt()}%",
+                    box.left + 4f,
+                    (box.top - 6f).coerceAtLeast(image.top + paint.textSize),
+                    paint
+                )
             }
+        }
+        val region = hit?.region ?: return@Canvas
+        val box = mapRegion(image, region)
+        drawRect(
+            color = Color(0xFF7CFF6B),
+            topLeft = Offset(box.left, box.top),
+            size = Size(box.right - box.left, box.bottom - box.top),
+            style = Stroke(width = 7f)
+        )
+        paint.color = android.graphics.Color.rgb(124, 255, 107)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawText(
+                "命中 ${hit.landmarkId ?: "地标"} · ${hit.matchedBy} ${(hit.confidence * 100).toInt()}%",
+                box.left + 4f,
+                (box.bottom + paint.textSize + 4f).coerceAtMost(image.bottom - 4f),
+                paint
+            )
         }
     }
 }

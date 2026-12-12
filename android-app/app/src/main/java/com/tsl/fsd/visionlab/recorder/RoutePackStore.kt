@@ -17,6 +17,7 @@ import com.tsl.fsd.visionlab.model.GeoFence
 import com.tsl.fsd.visionlab.model.IndoorBeaconFence
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.camera.CameraCalibration
 import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -69,7 +70,8 @@ data class OrbRoutePack(
     val createdAtMs: Long,
     val semanticJsonPath: String = "",
     val excludedReferenceSignals: Set<String> = emptySet(),
-    val routeReferenceSignals: Set<String>? = null
+    val routeReferenceSignals: Set<String>? = null,
+    val calibration: CameraCalibration? = null
 ) {
     val logicalRouteKey: String get() = "$routeId::$approach"
 
@@ -393,6 +395,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         approach: String = "南向北",
         lighting: String = "白天",
         lens: LensType = LensType.LENS_1X,
+        calibration: CameraCalibration? = null,
         onnxEngine: OnnxVisualEngine? = null,
         enableSemanticExport: Boolean = true,
         voiceMemos: List<VoiceMemoEntry> = emptyList(),
@@ -400,6 +403,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         routeReferenceSignals: Set<String>? = null
     ): Result<OrbRoutePack> = runCatching {
         val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
+        require(calibration == null || calibration.lens == lens) { "采集镜头与路线倍率不一致" }
         require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
         require(orbEngine.init()) { "OpenCV 原生库初始化失败" }
 
@@ -519,6 +523,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             approach = safeApproach,
             lighting = safeLighting,
             lens = lens,
+            calibration = calibration,
             enabled = existingPack?.enabled ?: true,
             allowGarageInherit = allowGarageInherit,
             fence = fence,
@@ -687,6 +692,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             put("approach", pack.approach)
             put("lighting", pack.lighting)
             put("lens", pack.lens.wireName)
+            pack.calibration?.let { put(CameraCalibration.KEY, it.toJson()) }
             put("enabled", pack.enabled)
             put("allow_garage_inherit", pack.allowGarageInherit)
             put("created_at_ms", pack.createdAtMs)
@@ -840,6 +846,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             approach = approach,
             lighting = lighting,
             lens = lens,
+            calibration = CameraCalibration.read(obj)?.also { require(it.lens == lens) },
             enabled = obj.optBoolean("enabled", true),
             allowGarageInherit = obj.optBoolean("allow_garage_inherit", false),
             fence = GeoFence(

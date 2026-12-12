@@ -45,7 +45,8 @@ data class OrbMatchResult(
     val isTriggerPoint: Boolean,
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
-    val latencyMs: Double
+    val latencyMs: Double,
+    val hitRegion: NormRegion? = null
 )
 
 data class MultiPackMatchInput(
@@ -229,7 +230,9 @@ class OrbFeatureEngine {
                     qKpArr = qKpArr,
                     queryDesc = queryDesc,
                     templates = pack.templates,
-                    t0 = t0
+                    t0 = t0,
+                    frameWidth = enhancedMat.cols(),
+                    frameHeight = enhancedMat.rows()
                 )
                 perPackResults.add(pack to res)
             }
@@ -329,11 +332,14 @@ class OrbFeatureEngine {
         qKpArr: Array<KeyPoint>,
         queryDesc: Mat,
         templates: List<OrbKeyframeTemplate>,
-        t0: Long
+        t0: Long,
+        frameWidth: Int,
+        frameHeight: Int
     ): OrbMatchResult {
         var bestTpl: OrbKeyframeTemplate? = null
         var bestGood = 0
         var bestInliers = 0
+        var bestRegion: NormRegion? = null
 
         for (tpl in templates) {
             if (tpl.descriptorRows <= 0 || tpl.descriptorCols <= 0 || tpl.descriptorBytes.isEmpty()) continue
@@ -353,16 +359,17 @@ class OrbFeatureEngine {
                     pair.release()
                 }
 
-                val inliers = if (goodMatches.size >= MIN_GOOD_FOR_HOMOGRAPHY) {
-                    countHomographyInliers(qKpArr, tpl.keypointsXY, goodMatches)
+                val (inliers, region) = if (goodMatches.size >= MIN_GOOD_FOR_HOMOGRAPHY) {
+                    homographyInliers(qKpArr, tpl.keypointsXY, goodMatches, frameWidth, frameHeight)
                 } else {
-                    0
+                    0 to null
                 }
 
                 if (inliers > bestInliers || (inliers == bestInliers && goodMatches.size > bestGood)) {
                     bestInliers = inliers
                     bestGood = goodMatches.size
                     bestTpl = tpl
+                    bestRegion = region
                 }
             } finally {
                 trainDesc.release()
@@ -385,7 +392,8 @@ class OrbFeatureEngine {
                 isTriggerPoint = bestTpl.isTriggerPoint,
                 triggerCommand = bestTpl.triggerCommand,
                 leadTimeMs = bestTpl.leadTimeMs,
-                latencyMs = ms
+                latencyMs = ms,
+                hitRegion = bestRegion
             )
         } else {
             OrbMatchResult(
@@ -403,11 +411,13 @@ class OrbFeatureEngine {
         }
     }
 
-    private fun countHomographyInliers(
+    private fun homographyInliers(
         queryKp: Array<KeyPoint>,
         trainXY: FloatArray,
-        goodMatches: List<DMatch>
-    ): Int {
+        goodMatches: List<DMatch>,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Pair<Int, NormRegion?> {
         val srcList = ArrayList<Point>(goodMatches.size)
         val dstList = ArrayList<Point>(goodMatches.size)
         for (m in goodMatches) {
@@ -418,7 +428,7 @@ class OrbFeatureEngine {
                 dstList.add(Point(trainXY[tIdx * 2].toDouble(), trainXY[tIdx * 2 + 1].toDouble()))
             }
         }
-        if (srcList.size < MIN_GOOD_FOR_HOMOGRAPHY) return 0
+        if (srcList.size < MIN_GOOD_FOR_HOMOGRAPHY) return 0 to null
 
         val srcMat = MatOfPoint2f()
         val dstMat = MatOfPoint2f()
@@ -429,14 +439,21 @@ class OrbFeatureEngine {
             dstMat.fromList(dstList)
             homography = Calib3d.findHomography(srcMat, dstMat, Calib3d.RANSAC, 5.0, mask)
             if (homography.empty() || mask.empty()) {
-                0
+                0 to null
             } else {
                 val maskBytes = ByteArray(mask.rows() * mask.cols())
                 mask.get(0, 0, maskBytes)
-                maskBytes.count { it.toInt() != 0 }
+                val inliers = maskBytes.count { it.toInt() != 0 }
+                val region = inlierRegion(
+                    srcPoints = srcList.map { it.x.toFloat() to it.y.toFloat() },
+                    inlierMask = maskBytes,
+                    frameWidth = frameWidth,
+                    frameHeight = frameHeight
+                )
+                inliers to region
             }
         } catch (_: Throwable) {
-            0
+            0 to null
         } finally {
             srcMat.release()
             dstMat.release()

@@ -6,7 +6,9 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
@@ -36,13 +38,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.tsl.fsd.visionlab.AppContainer
+import com.tsl.fsd.visionlab.camera.LensBinding
+import com.tsl.fsd.visionlab.camera.LensCameraResolver
 import com.tsl.fsd.visionlab.engine.YoloDetection
+import com.tsl.fsd.visionlab.logging.AppLogManager
 import com.tsl.fsd.visionlab.recorder.DatasetCapture
+import com.tsl.fsd.visionlab.camera.CameraCalibration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 @Composable
 internal fun RouteRecorder(
     container: AppContainer,
@@ -81,6 +88,9 @@ internal fun RouteRecorder(
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var cameraPreview by remember { mutableStateOf<Preview?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
+    val expectedCamera = remember { container.lastBoundCamera }
+    val requestedLens = remember { container.selectedLens.value }
+    var readyLens by remember { mutableStateOf<CameraCalibration?>(null) }
     var view by remember { mutableStateOf<PreviewView?>(null) }
     var active by remember { mutableStateOf(true) }
     var recording by remember { mutableStateOf<Recording?>(null) }
@@ -135,6 +145,7 @@ internal fun RouteRecorder(
                 Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground)
+                Text(readyLens?.let { "采集 ${it.lens.wireName.replace('x', '×')}" } ?: "镜头未就绪")
                 TextButton(onClick = { showTargets = !showTargets }) {
                     Text(if (showTargets) "目标检测开" else "目标检测")
                 }
@@ -157,21 +168,44 @@ internal fun RouteRecorder(
                                 if (!active) return@addListener
                                 runCatching {
                                     val cameraProvider = future.get()
-                                    val preview = Preview.Builder()
-                                        .setTargetRotation(rotationForBinding).build()
-                                        .also { it.setSurfaceProvider(surfaceProvider) }
+                                    val binding = LensCameraResolver.resolve(ctx, cameraProvider, requestedLens)
+                                    check(binding.effectiveLens == requestedLens)
                                     val recorder = Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.HD)).build()
-                                    val capture = VideoCapture.withOutput(recorder).apply {
-                                        targetRotation = rotationForBinding
+                                    fun bind(b: LensBinding): Camera {
+                                        val previewBuilder = Preview.Builder().setTargetRotation(rotationForBinding)
+                                        val captureBuilder = VideoCapture.Builder(recorder).setTargetRotation(rotationForBinding)
+                                        b.physicalCameraId?.let {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                                Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(it)
+                                                Camera2Interop.Extender(captureBuilder).setPhysicalCameraId(it)
+                                            }
+                                        }
+                                        val preview = previewBuilder.build().also { it.setSurfaceProvider(surfaceProvider) }
+                                        val capture = captureBuilder.build()
+                                        val cam = cameraProvider.bindToLifecycle(owner, b.selector, preview, capture)
+                                        cameraPreview = preview
+                                        videoCapture = capture
+                                        val zoom = cam.cameraControl.setZoomRatio(b.zoomRatio)
+                                        zoom.addListener(zoomReady@{
+                                            if (!active || videoCapture !== capture) return@zoomReady
+                                            val actual = runCatching {
+                                                zoom.get()
+                                                LensCameraResolver.calibration(cam.cameraInfo, b)
+                                            }.getOrNull()
+                                            if (actual != null && (expectedCamera == null || expectedCamera == actual)) {
+                                                readyLens = actual
+                                            } else {
+                                                error = "与识别镜头不一致，请返回识别页重新选择镜头。"
+                                            }
+                                        }, executor)
+                                        return cam
                                     }
-                                    val camera = cameraProvider.bindToLifecycle(
-                                        owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture
-                                    )
-                                    camera.cameraControl.setZoomRatio(container.selectedLens.value.zoomRatio)
+                                    bind(binding)
                                     provider = cameraProvider
-                                    cameraPreview = preview
-                                    videoCapture = capture
-                                }.onFailure { error = "相机无法开启，请返回后重试。" }
+                                }.onFailure {
+                                    AppLogManager.e("RouteRecorder", "采集镜头绑定失败", it)
+                                    error = "无法打开指定镜头，请返回识别页重新选择镜头。"
+                                }
                             }, executor)
                         }
                     }, modifier = Modifier.fillMaxSize())
@@ -188,7 +222,7 @@ internal fun RouteRecorder(
 
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(error.orEmpty(), modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                Button(enabled = videoCapture != null && !finishing, onClick = startOrStop@{
+                Button(enabled = videoCapture != null && readyLens != null && !finishing, onClick = startOrStop@{
                     recording?.let {
                         finishing = true
                         session?.stopSampling()
@@ -215,7 +249,7 @@ internal fun RouteRecorder(
                         val output = newOutputFile()
                         val sensors = DatasetCapture(
                             context, output, SystemClock.elapsedRealtimeNanos(),
-                            if (audio) "original_audio" else "silent", wifi, ble, gps
+                            if (audio) "original_audio" else "silent", wifi, ble, gps, checkNotNull(readyLens)
                         )
                         session = sensors
                         val pending = capture.output.prepareRecording(context, FileOutputOptions.Builder(output).build())

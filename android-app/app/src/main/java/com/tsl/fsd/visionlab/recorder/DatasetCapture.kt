@@ -8,6 +8,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import com.tsl.fsd.visionlab.logging.AppLogManager
+import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.camera.CameraCalibration
 import org.json.JSONObject
 import java.io.BufferedWriter
 import java.io.File
@@ -25,7 +27,8 @@ internal class DatasetCapture(
     private val audioMode: String,
     private val wifiEnabled: Boolean,
     private val bleEnabled: Boolean,
-    private val gpsEnabled: Boolean = true
+    private val gpsEnabled: Boolean = true,
+    private val calibration: CameraCalibration
 ) {
     val timeline = CaptureTimeline(requestedNs)
     private val directory = checkNotNull(videoFile.parentFile)
@@ -76,6 +79,8 @@ internal class DatasetCapture(
         closing = true
         stopSampling()
         val manifest = buildManifest(timeline, requestedNs, endNs, durationNs, audioMode, wifiEnabled, bleEnabled, gpsEnabled)
+            .put("capture_lens", calibration.lens.wireName)
+            .put(CameraCalibration.KEY, calibration.toJson())
         worker.post {
             runCatching {
                 closeWriter()
@@ -166,6 +171,26 @@ internal class DatasetCapture(
                     File(directory, name).inputStream().buffered().use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
+            }
+        }
+
+        fun recordedCamera(context: Context, video: File, legacyMainOnly: Boolean): Pair<LensType, CameraCalibration?>? {
+            val dir = bundleDirectory(context, video) ?: return null
+            val manifest = JSONObject(File(dir, MANIFEST).readText())
+            val calibration = CameraCalibration.read(manifest)
+            val lens = captureLensFromManifest(manifest, legacyMainOnly)
+            require(calibration == null || calibration.lens == lens)
+            require(!manifest.has("capture_lens") || lens != null)
+            return lens?.let { it to calibration }
+        }
+
+        internal fun captureLensFromManifest(manifest: JSONObject, legacyMainOnly: Boolean): LensType? {
+            if (manifest.has("capture_lens")) {
+                return LensType.values().firstOrNull { it.wireName == manifest.optString("capture_lens") }
+            }
+            // Only local pre-fix bundles on a confirmed main-only device qualify.
+            return LensType.LENS_1X.takeIf {
+                legacyMainOnly && manifest.optInt("schema_version") == 1 && manifest.optString("video_file") == VIDEO
             }
         }
 
