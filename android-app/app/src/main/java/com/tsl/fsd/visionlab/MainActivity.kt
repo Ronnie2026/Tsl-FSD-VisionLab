@@ -125,7 +125,7 @@ private fun VisionLabApp(container: AppContainer, onThemeChange: (AppTheme) -> U
     val tabs = remember {
         listOf(
             NavTab("识别", Icons.Outlined.Videocam),
-            NavTab("路线", Icons.Outlined.Route),
+            NavTab("场景", Icons.Outlined.Route),
             NavTab("设置", Icons.Outlined.Settings)
         )
     }

@@ -55,7 +55,8 @@ data class MultiPackMatchInput(
     val packId: String,
     val templates: List<OrbKeyframeTemplate>,
     val logicalRouteKey: String = packId,
-    val mode: VisionBackendMode? = null
+    val mode: VisionBackendMode? = null,
+    val sceneKey: String = logicalRouteKey
 )
 
 data class MultiPackMatchResult(
@@ -281,7 +282,7 @@ class OrbFeatureEngine {
 
             // 按每个逻辑来向 (routeId::approach) 取最高内点数，避免同一来向的白天/夜间包互相触发冲突
             val bestByLogicalKey = perPackResults
-                .groupBy { it.first.logicalRouteKey }
+                .groupBy { it.first.sceneKey }
                 .mapValues { (_, group) ->
                     group.maxWithOrNull(
                         compareBy<Pair<MultiPackMatchInput, OrbMatchResult>> { it.second.inliers }

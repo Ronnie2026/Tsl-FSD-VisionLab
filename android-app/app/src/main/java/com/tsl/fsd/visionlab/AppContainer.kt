@@ -208,8 +208,7 @@ class AppContainer(context: Context) {
 
     fun createScene(name: String): SceneRecord {
         val cleanName = name.trim().ifBlank { "新场景" }
-        val ascii = cleanName.replace(Regex("[^a-zA-Z0-9._-]"), "")
-        val sceneId = if (ascii.length >= 2) ascii.lowercase() else "scene_${System.currentTimeMillis() % 100000}"
+        val sceneId = "scene_${java.util.UUID.randomUUID()}"
         val created = routePackStore.createOrUpdateScene(sceneId, cleanName)
         _scenes.value = routePackStore.loadAllScenes()
         AppLogManager.i("AppContainer", "新建场景: ${created.name} (${created.sceneId})")
@@ -235,16 +234,19 @@ class AppContainer(context: Context) {
         AppLogManager.i("AppContainer", "场景 $sceneId 关联数据集: ${datasetIds.size} 个")
     }
 
-    fun updateSceneGeoFenceToCurrentGps(sceneId: String, radiusMeters: Double = 150.0): Boolean {
-        val gps = gpsSnapshot.value
-        if (!gps.isFresh()) {
-            return false
+    fun saveSceneFence(sceneId: String, radius: Int, useCurrent: Boolean): Boolean {
+        if (radius !in 50..1000) return false
+        val center = if (useCurrent) {
+            val gps = gpsSnapshot.value
+            if (!gps.isFresh()) return false
+            GeoFence(gps.lat, gps.lon, radius.toDouble())
+        } else {
+            _scenes.value.firstOrNull { it.sceneId == sceneId }?.geoFence
+                ?.copy(radiusMeters = radius.toDouble()) ?: return false
         }
-        val fence = GeoFence(gps.lat, gps.lon, radiusMeters)
-        routePackStore.updateSceneGeoFence(sceneId, fence)
+        routePackStore.updateSceneGeoFence(sceneId, center)
         _scenes.value = routePackStore.loadAllScenes()
         stateMachine.resetSession()
-        AppLogManager.i("AppContainer", "更新场景 $sceneId GPS围栏: ${gps.lat}, ${gps.lon} (R=${radiusMeters}m)")
         return true
     }
 
@@ -542,7 +544,7 @@ class AppContainer(context: Context) {
                 frameIntervalMs = 800L
                 stateMachine.resetSession()
                 _yoloDetections.value = emptyList()
-                _lastMatchedPackLabel.value = "已关联 ${sceneBoundCandidates.size} 个同镜头样本"
+                _lastMatchedPackLabel.value = "已关联 ${sceneBoundCandidates.size} 个同镜头视角"
                 val out = DecisionOutput(
                     command = CommandType.NONE,
                     geoState = if (gpsEffectiveValid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
@@ -570,6 +572,7 @@ class AppContainer(context: Context) {
                         packId = "${it.scene.sceneId}::${it.pack.packId}",
                         templates = it.pack.keyframes,
                         logicalRouteKey = it.logicalKey,
+                        sceneKey = it.scene.sceneId,
                         mode = budget.mode(it.scene.policy ?: cfg.visionBackendMode)
                     )
                 },
@@ -662,7 +665,7 @@ class AppContainer(context: Context) {
             )
             val accepted = out.command == CommandType.NONE || recognition.consume(matchedItem, detail?.bestSequenceIndex ?: -1)
             val effective = if (accepted) out else out.copy(command = CommandType.NONE, suppressReason = "already_announced")
-            _decision.value = effective
+            _decision.value = effective.copy(sceneId = matchedItem.scene.sceneId)
             if (gatewayConfig.value.sceneChimeEnabled) {
                 sceneAlerts.onMatch(
                     matchedItem.scene.sceneId, effective,
@@ -704,12 +707,12 @@ class AppContainer(context: Context) {
             sceneBoundCandidates.isNotEmpty() -> "ORB 未就绪"
             enabledPacks.any { it.lens == lens } -> "倍率相同，摄像头配置不同"
             enabledPacks.isNotEmpty() -> "当前 ${lens.wireName} 与样本镜头 ${enabledPacks.map { it.lens.wireName }.distinct().joinToString()} 不符"
-            else -> "启用场景没有可用样本"
+            else -> "场景内暂无已启用线路"
         }
         _lastOrbStats.value = if (_orbRoutePacks.value.isEmpty()) {
-            "打开「路线」，选择场景并录制路线"
+            "打开「场景」，选择地点并录制新线路"
         } else {
-            "已有 ${_orbRoutePacks.value.size} 个路线样本，请检查场景关联、启用状态和镜头"
+            "已有 ${_orbRoutePacks.value.size} 个路线视角，请检查场景关联、启用状态和镜头"
         }
         _decision.value = DecisionOutput(suppressReason = _lastMatchedPackLabel.value.orEmpty())
         _matchedIndoorBeaconText.value = null

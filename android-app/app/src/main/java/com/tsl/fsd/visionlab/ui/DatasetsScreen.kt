@@ -60,6 +60,8 @@ import com.tsl.fsd.visionlab.gateway.PcLanSyncClient
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
+import com.tsl.fsd.visionlab.recorder.plans
+import com.tsl.fsd.visionlab.recorder.planNumber
 import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.recorder.DatasetCapture
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
@@ -150,7 +152,12 @@ fun DatasetsScreen(
                 parentRoute = parentRoute,
                 name = parentRoute?.let { route ->
                     "${route.routeName} · 视角 ${datasets.count { d -> d.routeGroupId == route.routeGroupId } + 1}"
-                } ?: "${it.name} · 路线 ${it.datasetIds.size + 1}",
+                } ?: run {
+                    val plans = it.plans(datasets.associateBy { pack -> pack.packId })
+                    val next = generateSequence(plans.size + 1) { n -> n + 1 }
+                        .map(::planNumber).first { name -> plans.none { plan -> plan.name.removePrefix(it.name + " · ") == name } }
+                    "${it.name} · $next"
+                },
                 approach = "",
                 recordingScene = it
             )
@@ -187,9 +194,9 @@ fun DatasetsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    TextButton(onClick = onExit) { Text("返回路线") }
-                    Text("路线样本库", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 25.sp)
-                    Text("${datasets.size} 个样本", color = TextSecondary, fontSize = 12.sp)
+                    TextButton(onClick = onExit) { Text("返回场景") }
+                    Text("素材库", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 25.sp)
+                    Text("${datasets.size} 段标定录像", color = TextSecondary, fontSize = 12.sp)
                 }
                 Button(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -197,7 +204,7 @@ fun DatasetsScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新建样本", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("新建标定", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -229,7 +236,7 @@ fun DatasetsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.VideoFile, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(30.dp))
-                    Text("还没有样本", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("还没有标定录像", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
                         text = "新建后可录制视频、标记路线提示。",
                         color = TextSecondary,
@@ -323,7 +330,7 @@ fun DatasetsScreen(
                         }
                         Text(
                             text = if (linkedSceneNames.isEmpty()) {
-                                "尚未加入场景，可在「路线」的场景设置里加入"
+                                "尚未加入场景，可在「场景」中从素材库加入"
                             } else {
                                 "已加入场景：${linkedSceneNames.joinToString("、")}"
                             },

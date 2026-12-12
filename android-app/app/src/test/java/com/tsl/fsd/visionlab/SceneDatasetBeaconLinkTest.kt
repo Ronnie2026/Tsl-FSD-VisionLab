@@ -10,6 +10,8 @@ import com.tsl.fsd.visionlab.model.LensType
 import com.tsl.fsd.visionlab.model.ScannedSignal
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.recorder.RoutePackStore
+import com.tsl.fsd.visionlab.recorder.plans
+import com.tsl.fsd.visionlab.recorder.withoutPlan
 import com.tsl.fsd.visionlab.sensor.IndoorBeaconMatcher
 import com.tsl.fsd.visionlab.sensor.IndoorScanSnapshot
 import org.junit.Assert.assertEquals
@@ -176,5 +178,24 @@ class SceneDatasetBeaconLinkTest {
         assertEquals(setOf("ble:two"), routes.getValue("route_a").excludedReferenceSignals)
         assertEquals(emptySet<String>(), routes.getValue("route_b").routeReferenceSignals)
         assertEquals(null, routes.getValue("legacy").routeReferenceSignals)
+    }
+
+    @Test fun detachWholePlanOnlyWithinItsSceneAndRetainFence() {
+        val store = RoutePackStore(tempFolder.newFolder())
+        val a = dummyDataset("a","East")
+        val b = dummyDataset("b","East side").copy(routeGroupId = a.routeGroupId)
+        val c = dummyDataset("c","West")
+        val all = listOf(a,b,c).associateBy { it.packId }
+        val scene = store.createOrUpdateScene("entry","Entry")
+        store.setSceneDatasets(scene.sceneId, listOf("a","b","c"))
+        store.setSceneDatasets("home_east", listOf("a"))
+        store.updateSceneGeoFence(scene.sceneId, GeoFence(30.0,120.0,420.0))
+        val original = store.loadAllScenes().single { it.sceneId == scene.sceneId }
+        assertEquals(2, original.plans(all).size)
+        store.setSceneDatasets(scene.sceneId, original.withoutPlan(original.plans(all).first()))
+        val saved = store.loadAllScenes().associateBy { it.sceneId }
+        assertEquals(listOf("c"), saved.getValue("entry").datasetIds)
+        assertEquals(listOf("a"), saved.getValue("home_east").datasetIds)
+        assertEquals(420.0, saved.getValue("entry").geoFence!!.radiusMeters, 0.0)
     }
 }

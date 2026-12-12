@@ -242,15 +242,18 @@ internal fun RouteEditor(container: AppContainer, initial: DatasetDraft, onExit:
                     }
                     if (source != null) {
                         Text(health, style = MaterialTheme.typography.bodySmall)
+                        if (initial.recordingScene != null) Text("所属场景 · ${initial.recordingScene.name}")
                         val sceneIds = scenes.filter { it.sceneId == chosenScene ||
                             (initial.editingPackId != null && initial.editingPackId in it.datasetIds) }
                             .flatMap { it.datasetIds }.toSet()
                         val routes = samples.filter { it.packId in sceneIds }.distinctBy { it.routeGroupId }
                         var open by remember { mutableStateOf(false) }
-                        Box {
-                            TextButton(onClick = { open = true }) { Text("归属 · ${parent?.routeName ?: "独立路线"} ▾") }
+                        if (initial.recordingScene != null) {
+                            Text(parent?.let { "补录视角 · ${it.routeName}" } ?: "录制新线路")
+                        } else if (routes.isNotEmpty()) Box {
+                            TextButton(onClick = { open = true }) { Text("路线方案 · ${parent?.routeName ?: "新线路"} ▾") }
                             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                                DropdownMenuItem(text = { Text("独立路线") }, onClick = { parent = null; open = false })
+                                DropdownMenuItem(text = { Text("新线路") }, onClick = { parent = null; open = false })
                                 routes.forEach { route ->
                                     DropdownMenuItem(text = { Text(route.routeName) }, onClick = { parent = route; open = false })
                                 }

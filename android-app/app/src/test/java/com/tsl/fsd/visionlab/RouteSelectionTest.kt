@@ -61,4 +61,16 @@ class RouteSelectionTest {
         assertEquals(VisionBackendMode.ORB_ONLY, InferenceBudget(severe = true).mode(high))
         assertEquals(650L, InferenceBudget(severe = true).interval(high))
     }
+
+    @Test fun sameSceneCanBeRecognizedByDifferentRoutes() {
+        fun plan(id: String, cmd: CommandType) = view(id, id, 0.88, cmd).let {
+            it.first.copy(sceneKey = "home") to it.second
+        }
+        val east = plan("east", CommandType.LEFT_TURN)
+        val south = plan("south", CommandType.LEFT_TURN)
+        assertEquals(1, RouteSelection.rank(listOf(east, south)).size)
+        assertFalse(RouteSelection.conflicts(listOf(east, south), 0.08))
+        assertTrue(RouteSelection.conflicts(listOf(east, plan("west", CommandType.RIGHT_TURN)), 0.08))
+        assertTrue(RouteSelection.conflicts(listOf(east, view("other","other",0.86)), 0.08))
+    }
 }

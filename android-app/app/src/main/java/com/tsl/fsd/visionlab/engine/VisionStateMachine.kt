@@ -64,7 +64,8 @@ data class DecisionOutput(
     val approach: String = "unknown",
     val landmarkId: String? = null,
     val suppressReason: String = "",
-    val latencyMs: Double = 0.0
+    val latencyMs: Double = 0.0,
+    val sceneId: String? = null
 )
 
 data class SelfCheckResult(

@@ -113,6 +113,7 @@ import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
+import com.tsl.fsd.visionlab.recorder.plans
 import com.tsl.fsd.visionlab.ui.theme.HudAmber
 import com.tsl.fsd.visionlab.ui.theme.HudBlue
 import com.tsl.fsd.visionlab.ui.theme.Moonlight
@@ -329,7 +330,12 @@ fun DriveScreen(
     }
 
     val activeSceneCount = scenes.count { it.enabled }
-    val boundDatasetCount = scenes.filter { it.enabled }.flatMap { it.datasetIds }.distinct().size
+    val boundDatasetCount = remember(scenes, orbPacks) {
+        val byId = orbPacks.associateBy { it.packId }
+        scenes.filter { it.enabled }.sumOf { it.plans(byId).size }
+    }
+    val matchedScene = if (decision.landmarkId != null && decision.suppressReason != "approach_mismatch")
+        scenes.firstOrNull { it.sceneId == decision.sceneId } else null
 
     // 使用 movableContentOf 保持横竖屏切换时 PreviewView 不销毁重建
     val cameraPreviewContent = remember {
@@ -446,6 +452,7 @@ fun DriveScreen(
                             text = when {
                                 !detectionEnabled -> "已暂停"
                                 boundDatasetCount == 0 -> "请先录制路线"
+                                matchedScene != null -> "已识别 · ${matchedScene.name}"
                                 decision.command != CommandType.NONE -> "路线已确认"
                                 else -> recognitionStatus(decision.suppressReason)
                             },
@@ -456,7 +463,7 @@ fun DriveScreen(
                         )
                         Text(
                             text = if (indoorMode) "纯视觉测试 · 已跳过围栏"
-                                else "$activeSceneCount 场景 · $boundDatasetCount 样本 · $dispatchStatus",
+                                else "$activeSceneCount 场景 · $boundDatasetCount 条线路 · $dispatchStatus",
                             color = Color(0xB3FFFFFF),
                             fontSize = 9.sp,
                             maxLines = 1,
