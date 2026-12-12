@@ -65,7 +65,7 @@
 <body>
   <header>
     <div>
-      <h1>Tsl-FSD-VisionLab · PC 端标注工作台</h1>
+      <h1><a id="portalHome" hidden href="/" style="color:inherit">← 工作台</a>　VisionLab · 素材标记</h1>
       <div class="sub">按操作场景分为两块：<b>① 看视频新建打标</b> 与 <b>② 导入预标注 JSON 批量审校</b></div>
     </div>
     <span class="badge" id="lanBadge">正在探测局域网...</span>
@@ -84,6 +84,9 @@
         <label>选择本地视频（.mp4 / .mov）<input id="videoFile" type="file" accept="video/*"></label>
       </div>
       <div class="sub" style="margin-top:6px">快捷键：<b>A</b>=左转 · <b>D</b>=右转 · <b>W</b>=直行 · <b>S</b>=不提示 · <b>Space</b>=播放/暂停</div>
+      <div class="row" style="margin:10px 0">播放速度
+        <select id="speed" aria-label="播放速度"><option>0.25</option><option>0.5</option><option>0.8</option><option selected>1</option></select>倍 · 打点后继续播放
+      </div>
       <div class="replay-screen" id="replayScreen">
         <video id="video" controls controlslist="nofullscreen" playsinline></video>
         <div class="detection-layer" id="detectionLayer" aria-hidden="true"></div>
@@ -582,6 +585,11 @@
 
     const el = id => document.getElementById(id);
     const video = el('video');
+    el('portalHome').hidden = location.pathname !== '/mark';
+    el('speed').onchange = () => {
+      video.defaultPlaybackRate = video.playbackRate = Number(el('speed').value);
+    };
+    video.addEventListener('loadedmetadata', el('speed').onchange);
     const fileMode = location.protocol === 'file:';
     const loopback = ['127.0.0.1', 'localhost'].includes(location.hostname);
     if (!fileMode && !loopback) {
@@ -751,7 +759,7 @@
     }
 
     function addMark(direction, command) {
-      if (!video.paused) video.pause();
+      if (!video.src || !Number.isFinite(video.duration)) { el('statusMsg').textContent = '请先加载视频'; return; }
       const sec = Number.isFinite(video.currentTime) && video.src ? Number(video.currentTime.toFixed(2)) : 0;
       labels.push({
         version: 1,

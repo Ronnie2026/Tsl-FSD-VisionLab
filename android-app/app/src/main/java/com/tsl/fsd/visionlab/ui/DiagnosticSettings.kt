@@ -78,7 +78,7 @@ internal fun DiagnosticSettings(container: AppContainer) {
                 Text("识别诊断日志", Modifier.weight(1f), color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Switch(enabled, container::enableTracing)
             }
-            Text("自动对照标定与实测。仅保存在本机，滚动保留最近 12 段，不含原始画面、坐标和信标地址。",
+            Text("自动对照标定与实测。默认保存在本机，滚动保留最近 12 段，不含原始画面、坐标和信标地址。",
                 color = TextSecondary, fontSize = 12.sp)
             problem?.let { Text(it, color = DangerRed) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,6 +89,7 @@ internal fun DiagnosticSettings(container: AppContainer) {
                     Text(if (exporting) "导出中…" else "导出诊断包")
                 }
             }
+            LanSyncPanel(container)
             HorizontalDivider(color = BorderLine)
             Text("识别信号 · GPS 优先", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text("仅在无有效 GPS 或未设围栏时使用辅助信标。以下开关不影响录制采集。", color = TextSecondary, fontSize = 12.sp)

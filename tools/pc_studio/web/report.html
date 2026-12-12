@@ -1,0 +1,73 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VisionLab · 识别诊断</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#162e40;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1100px;padding:28px 18px;margin:auto}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:25px}h2{font-size:18px;margin-bottom:10px}section,.metric{background:white;padding:20px;border:1px solid #dbe4ec;border-radius:14px;margin-top:16px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric b{display:block;font-size:27px}small,.muted{color:#556c7a;font-size:13px}button,select,label.pick{font:inherit;padding:7px 12px;border:1px solid #bbcdda;border-radius:9px;background:#fff;max-width:100%;cursor:pointer}label.pick{background:#14575f;color:white;border-color:#14575f}#tips div{padding:12px 0;border-bottom:1px solid #e4edf0}#tips div:last-child{border:none}b{color:#075e68}.scroll{overflow:auto;max-height:410px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:14px}td,th{padding:8px 11px;border-bottom:1px solid #e8eef1}th{background:#ebf2f6;position:sticky;top:0;color:#475f70}tr.fire{background:#fff4e5;color:#8c420a}tr.back{background:#fceef0}#plot{width:100%;display:block}#error{color:#a43723}.pill{font-size:12px;color:#146c75;letter-spacing:2px;font-weight:700}ol{padding-left:22px}li{margin-bottom:7px}@media(max-width:700px){.grid{grid-template-columns:1fr 1fr}.metric,section{padding:13px}.metric b{font-size:22px}}@media print{.scroll{max-height:none}body{background:white}button,label.pick{display:none}}
+</style><main><header><div><div class="pill">VISIONLAB　/　智能分析</div><h1>识别诊断与标定对照</h1></div><label class="pick">＋ 加载诊断包 ZIP<input hidden type=file multiple accept=".zip" id="zip"></label></header>
+<p class="muted">默认选中最近有视觉比对的记录，未进入比对的记录也可在下方切换。可追加 ZIP 临时对照，刷新后恢复。</p><p id="error"></p>
+<section><div class="bar"><b>选择记录</b><select id="sel"></select></div><p id="meta" class="muted"></p><div class="scroll"><table id="all"></table></div></section>
+<div class="grid" id="metrics"></div><section><h2>这一段先查什么</h2><div id="tips"></div></section>
+<section><h2>标记顺序是否稳定</h2><p class="muted">横轴是实测经过时间，纵轴是原片关键帧编号。蓝线向下表示编号回退，橙点表示方向指令。失配处断线。仅绘制选中视角作为最终候选的帧。</p><select id="pack"></select><div id="graph"></div></section>
+<section><h2>原片上哪些点触发了指令</h2><p class="muted">按原片时间回到标注页定位。命中帧含被后续规则拦截的候选。分数是匹配强度，不能当作正确概率。</p><div class="scroll"><table id="points"></table></div></section>
+<section><div class="bar"><h2>实测逐帧记录</h2><select id="filter"><option value="cmd">仅看方向指令</option><option value="bad">方向或候选冲突</option><option value="all">全部采样帧</option></select></div><p class="muted">此处同时列出实测时间和对应原片位置。语音已提交不代表实际听到。横向滑动可查看完整数据。</p><div class="scroll"><table id="frames"></table></div></section>
+<section><h2>下一轮如何做对照</h2><ol><li>先写下这一趟真正需要的方向、次数和位置。另录一段不该触发的相似路段。没有参照，无法判断误报或漏报。</li><li>保留原方案，复制同一录像做第二版。每个真实动作只留一个方向标记，其他有区别的静态位置改为地标。只启用待测版本，镜头、安装位置、传感器和算法保持不变。</li><li>每个版本用相同路线独立经过，记录每次是否漏报、重复、方向错误或过早过晚。导出 ZIP，点上方按钮追加。表格每行是日志分段，同一轮的多段不能当作多次测试。</li><li>若重标后仍频繁跨点或倒退，固定标定版本再查匹配和时序规则。先看标记编号与触发证据，再考虑调整模型阈值。</li></ol><small>只读分析，不改动手机、录像或标注。两段不同录像、不同经过条件不能直接拿来评判算法优劣。</small></section></main>
+<script>
+const state=SEED_DATA;
+const E=id=>document.getElementById(id), esc=x=>String(x??'—').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const dir=c=>({LEFT_TURN:'左转',RIGHT_TURN:'右转',STRAIGHT:'直行',NONE:'地标'}[c]||'—'), sec=t=>t==null?'—':Number(t).toFixed(3)+'s';
+const date=s=>new Date(s.head.created_ms).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'}),fire=f=>f.command!=='NONE', best=f=>f.attempts.find(a=>a.ref===(f.used||f.best))||{},pid=a=>a.ref?.split('/')[1];
+const why=r=>({trigger:'发出方向指令',approach_mismatch:'反向规则拦截',cooldown_active:'冷却拦截',already_announced:'已提示',insufficient_consecutive_frames:'连续帧不足',awaiting_progress:'等待前进',non_trigger_landmark:'命中地标',no_landmark_match:'未命中',no_landmark_match_in_window:'短时失配',gps_lost_unverified:'缺定位依据',out_of_fence:'围栏外',ambiguous_conflict:'候选冲突',camera_mismatch:'相机不符',lens_mismatch:'倍率不符',no_enabled_view:'无启用视角',empty_library:'无标定'}[r]||r);
+function table(id,headers,rows){E(id).innerHTML='<thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(([cls,...r])=>'<tr class="'+cls+'">'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody>'}
+function stats(s){let f=s.frames;return [f.length,f.filter(x=>x.match_ms!=null).length,f.filter(x=>x.hit).length,f.filter(x=>x.reason==='approach_mismatch').length,f.filter(fire).length]}
+function init(which){state.sort((a,b)=>b.head.created_ms-a.head.created_ms);E('sel').replaceChildren(...state.map((s,i)=>new Option(date(s)+' · 第 '+s.head.part+' 段 · 比对 '+stats(s)[1]+' 帧',i)));E('sel').value=String(state.indexOf(which));render()}
+function render(){let s=state[+E('sel').value],f=s.frames,p=s.head.library, [n,m,h,b,c]=stats(s);
+table('all',['记录（北京时间）','版本摘要¹','采样','比对','命中','反向拦截','指令'],state.map(t=>[s===t?'fire':'',date(t)+' / '+t.head.part,t.head.library.map(k=>k.revision.slice(0,6)).join(' · '),...stats(t)]));
+E('meta').textContent=(s.summary?'比对耗时 P95 '+(s.summary.p95_ms??'—')+' ms · 冲突 '+s.summary.conflict+' 帧 · 丢弃 '+s.summary.dropped+' 帧。 ':'')+'¹ 版本摘要对应当时的标定库。橙色行为当前选择。当前段 '+sec((f.at(-1)?.ms||0)-(f[0]?.ms||0))+'，Wi-Fi 辅助'+(f.some(x=>x.wifi)?'开':'关')+'，蓝牙辅助'+(f.some(x=>x.ble)?'开':'关')+'。';
+E('metrics').innerHTML=[['视觉命中 / 进入比对',h+' / '+m],['反向规则拦截',b+' 帧'],['方向指令',c+' 次'],['语音请求已提交',f.filter(x=>x.tts==='queued').length+' 次']].map(([a,z])=>'<div class="metric">'+a+'<b>'+z+'</b></div>').join('');
+let tips=[];if(n>m)tips.push(['先查进入条件',(n-m)+' 帧未进入视觉比对。逐帧查看定位、围栏、镜头或启用状态。']);
+let fired=f.filter(fire);let keys=new Set(fired.map(x=>best(x).ref+'#'+best(x).index));if(c)tips.push(['先分清重复播报的来源',c+' 次方向指令对应 '+keys.size+' 个不同的视角与标记组合。'+(keys.size===c?'每次来自不同标记，单点冷却无法合并这些动作。':'有同一标记多次发出指令，需检查会话重置。')]);
+for(let k of p){let groups=[];for(let a of k.points){if(!a.trigger||a.video_s==null)continue;let g=groups.at(-1),prev=g?.at(-1);if(prev&&prev.command===a.command&&a.index===prev.index+1&&a.video_s-prev.video_s<=1)g.push(a);else groups.push([a])}
+for(let g of groups.filter(x=>x.length>=2)){let count=fired.filter(x=>pid(best(x))===k.pack&&g.some(a=>a.index===best(x).index)).length;tips.push(['复核原片 '+sec(g[0].video_s)+' – '+sec(g.at(-1).video_s),'录像 '+k.pack.slice(0,6)+' · 连续 '+g.length+' 个'+dir(g[0].command)+'标记，本段发出 '+count+' 次指令。如果实际只需提示一次，选一个方向点，其余改为地标或删去冗余点。'])}
+let a=k.points.find(x=>x.width&&x.height);if(a&&f[0]&&a.width*f[0].height!==a.height*f[0].width)tips.push(['检查画幅是否一致','原片 '+a.width+' × '+a.height+'，实测 '+f[0].width+' × '+f[0].height+'。比较边缘固定地标是否被裁掉，尺寸差异本身不能证明识别失败。'])}
+if(b)tips.push(['再查时序',b+' 帧被反向规则拦截。对照下方编号曲线，确认实际是否一直向前、是否反复匹配相似画面。拦截帧数并非实际倒车次数。']);
+if(!h&&m)tips.push(['本段没有视觉命中','先确认真的经过标定位置。若是负样本，静默可能正是期望结果。']);
+if(!tips.length)tips.push(['需要人工核对','请核对实际经过动作和方向提示。']);
+E('tips').innerHTML=tips.map(([a,z])=>'<div><b>'+esc(a)+'</b><p>'+esc(z)+'</p></div>').join('');
+E('pack').replaceChildren(...p.map((k,i)=>new Option('录像 '+k.pack.slice(0,6)+' · '+k.points.length+' 个点',i)));drill()}
+function drill(){let s=state[+E('sel').value],k=s.head.library[+E('pack').value],f=s.frames;
+let pts=k?.points||[], dots=[],lines=[],last=null, max=Math.max(1,...pts.map(a=>a.index)),t0=f[0]?.ms||0,dt=Math.max(1,(f.at(-1)?.ms||0)-t0);
+for(let x of f){let a=best(x);if(!k||pid(a)!==k.pack||!(a.index>=0)||x.conflict){last=null;continue}
+let X=42+880*(x.ms-t0)/dt,Y=192-166*a.index/max;
+if(last&&last.ref===a.ref) lines.push('<line x1="'+last.X+'" y1="'+last.Y+'" x2="'+X+'" y2="'+Y+'" stroke="#3183a9" stroke-width="2"/>');
+dots.push('<circle cx="'+X+'" cy="'+Y+'" r="'+(fire(x)?6:3.5)+'" fill="'+(fire(x)?'#dd6a18':'#166683')+'"><title>'+esc(sec(x.ms/1000)+' → #'+a.index+' '+why(x.reason))+'</title></circle>');last={X,Y,ref:a.ref}}
+E('graph').innerHTML='<svg id="plot" viewBox="0 0 960 230"><path d="M42 25V192H922 M42 25H922 M42 108H922" stroke="#d7e1e7" fill="none"/><g font-size="14" fill="#475f70"><text x="1" y="31">#'+max+'</text><text x="1" y="194">#0</text><text x="40" y="218">'+sec(t0/1000)+'</text><text x="922" y="218" text-anchor="end">'+sec((t0+dt)/1000)+'</text></g>'+lines.join('')+dots.join('')+'</svg>';
+let hits=new Map(),counts=new Map();for(let x of f){for(let a of x.attempts)if(pid(a)===k?.pack&&a.index>=0)hits.set(a.index,(hits.get(a.index)||0)+1);let a=best(x);if(fire(x)&&pid(a)===k?.pack)counts.set(a.index,(counts.get(a.index)||0)+1)}
+table('points',['编号','原片位置','标记','特征点','候选命中帧','方向指令'],pts.map(p=>[counts.has(p.index)?'fire':'','#'+p.index,sec(p.video_s),dir(p.command),p.orb,hits.get(p.index)||0,counts.get(p.index)||0]));detail()}
+function detail(){let s=state[+E('sel').value],mode=E('filter').value;table('frames',['实测时间','原片位置','编号变化','匹配依据','融合分','判定','指令','语音'],s.frames.filter(f=>mode==='all'||(mode==='cmd'?fire(f):f.conflict||f.reason==='approach_mismatch')).map(f=>{let a=best(f),p=s.head.library.find(k=>k.pack===pid(a))?.points.find(x=>x.index===a.index);return [fire(f)?'fire':f.reason==='approach_mismatch'?'back':'',sec(f.ms/1000),sec(p?.video_s),(f.before?.index??'—')+' → '+(f.after?.index??'—'),a.via,a.score,why(f.reason),fire(f)?dir(f.command):'—',({queued:'已提交',muted:'静音',not_ready:'未就绪',rejected:'失败'})[f.tts]]}))}
+async function readZip(buf){
+const v=new DataView(buf),u=i=>v.getUint16(i,true),w=i=>v.getUint32(i,true),decode=b=>new TextDecoder().decode(b);
+let end=v.byteLength-22;while(end>=0&&end>v.byteLength-65560&&w(end)!==0x06054b50)end--;
+if(end<0||w(end)!==0x06054b50||u(end+10)>100)throw Error('请选择 VisionLab 导出的 ZIP');
+let i=w(end+16),out=[],total=0;
+for(let n=0;n<u(end+10);n++){
+if(w(i)!==0x02014b50)throw Error('文件目录损坏');
+let name=decode(buf.slice(i+46,i+46+u(i+28))),j=w(i+42),method=u(i+10),len=w(i+20),size=w(i+24);
+i+=46+u(i+28)+u(i+30)+u(i+32);if(!name.endsWith('.jsonl'))continue;
+if((total+=size)>64000000||size>16000000)throw Error('文件过大');
+let offset=j+30+u(j+26)+u(j+28),block=buf.slice(offset,offset+len);
+if(method===8){let stream=new Blob([block]).stream().pipeThrough(new DecompressionStream('deflate-raw'));let bytes=new Uint8Array(size),pos=0;for await(let chunk of stream){bytes.set(chunk,pos);pos+=chunk.length}if(pos!==size)throw Error('压缩包不完整');block=bytes}
+else if(method!==0)throw Error('压缩方式不支持');
+let [head,...rows]=decode(block).trim().split('\n').map(JSON.parse);
+if(head.schema!==1||head.kind!=='recognition')continue;
+let frames=rows.filter(f=>f.type==='frame');if(!frames.length)continue;
+if(!head.library.every(k=>typeof k.pack==='string'&&typeof k.revision==='string'&&k.points.every(p=>Number.isInteger(p.index)))||!frames.every(f=>Number.isFinite(f.ms)&&Array.isArray(f.attempts)))throw Error('记录格式错误');
+out.push({head,frames})}return out}
+E('zip').onchange=async e=>{let added=0,first;
+try{for(let file of e.target.files){if(file.size>64000000)throw Error('请选择小于 64 MB 的诊断包');for(let s of await readZip(await file.arrayBuffer())){if(state.some(t=>t.head.run===s.head.run&&t.head.part===s.head.part))continue;state.push(s);added++;first??=s}}
+if(first)init(first); E('error').textContent=added?'已加入 '+added+' 段记录。':'没有新记录，已跳过重复分段。'}catch(err){E('error').textContent='未能完整加载，请用新版 Edge 或 Chrome 打开并选择手机导出的 ZIP。'+err.message}e.target.value=''};
+E('sel').onchange=render;E('filter').onchange=detail;E('pack').onchange=drill;if(['127.0.0.1','localhost'].includes(location.hostname)){
+  const home=document.createElement('a');
+  home.href='/analysis';
+  home.textContent='← 全部报告';
+  document.querySelector('main').prepend(home);
+}
+init(state.find(s=>s.summary?.compared>0)||state[0]);
+</script></html>

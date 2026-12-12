@@ -1,7 +1,22 @@
 # Tsl-FSD-VisionLab · 开发交接（2026-12-12）
 
 > 最后编辑：Codex
-> 编辑时间：2026-12-12 20:51:19 UTC+08:00
+> 编辑时间：2026-12-12 21:34:41 UTC+08:00
+
+## 12 月 13 日接续测试
+
+用户正在测试当前 DEV 版本。明天先看反馈和对应报告，保留现有手机数据、电脑配对和报告，主分支等待用户决定是否合并。
+
+1. 在工作台「智能分析」按同步时间打开报告，再按识别时间选择记录。每次同步会带上历史分段，对比前按 run 和 part 去重。默认显示最近有比对的分段，排查完全未触发时也要看比对为零的记录。
+2. 对照实际行驶方向、应提示的位置和次数，区分没有进入比对、进入但未命中、命中后被规则拦截，以及已发出指令但未听到提示。每轮只改变一个标记或参数，用同一路线复测，并保留相似路段的误报对照。
+3. 待补测 PC 发布标注后手机扫码回传、电脑重新登录后服务恢复。若手机同步失败，先检查电脑无线网卡地址、计划任务和手机设置中显示的配对地址。
+
+## PC 本地工作台与 Android 推送
+
+- 从 DEV 714af40 继续。当前电脑登录后由 VisionLab-Studio 计划任务启动，桌面有 VisionLab 本地工作台快捷方式。浏览器访问 http://127.0.0.1:8787/ ，/mark 为素材标记，/analysis 为智能分析。PC 沿用原有视频指纹、JSON、标注发布与扫码拉取。打点连续播放，可选 0.25、0.5、0.8、1 倍速。智能分析使用诊断规则与实测统计，不推断真实方向正确率。
+- 设置 → 识别诊断日志 → 同步到电脑。手机主动发送加密诊断包，不同步视频。电脑按识别段的标定快照对照实测，保留最近 20 份报告，相同内容复用地址。手机可打开或复制上次报告。主界面和历史列表仅电脑本机可访问。局域网 HTTP 可读取已发布的最新标注和持有具体链接的报告，仅在可信网络使用。不要外发报告链接、配对文件、标注或日志。
+- Windows 部署副本在 %LOCALAPPDATA%/VisionLab/Studio，数据在同级 Data。用管理员 PowerShell 7 执行 ./tools/pc_studio/deploy.ps1 -Address <无线网卡私网IPv4> -Python <python.exe绝对路径> -Serial <ADB序列号>。限 /24，专用入站规则 VisionLab-Diagnostics-LAN。Python 3.12 需 cryptography、numpy、Pillow、onnxruntime，当前 onnxruntime 位于部署副本 tools/pc_studio/vendor。更换地址或升级源码后重新部署，单独配对用 python tools/pc_studio/pair.py <序列号>，重开设置。停止服务用 Stop-ScheduledTask -TaskName VisionLab-Studio，禁用自启用 Disable-ScheduledTask -TaskName VisionLab-Studio。
+- 验证通过。Android assembleDebug、96 项单测，lint 0 错误 13 警告。真机覆盖安装后包唯一、APK 哈希一致、原路线 JSON 校验不变，实机 Wi-Fi 推送 6 段。Edge 验证报告切换、四档速度、合成视频连续打点，PC 本地目标识别接口返回 200。Node 视频指纹测试与 test_portal.py 的签名、去重、拒绝无效包测试通过。未实车盲测，未测试重启后自启或本次标注扫码回传。下一步记录预期提示和实际偏差再判读，M4 仍待独立验收。
 
 ## 识别诊断与可选无线辅助
 
