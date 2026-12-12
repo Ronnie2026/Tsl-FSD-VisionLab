@@ -19,6 +19,11 @@ class HybridVisualEngine(
     @Volatile
     private var lastYoloDetections: List<YoloDetection> = emptyList()
 
+    fun clearObservations() {
+        lastYoloDetections = emptyList()
+        frameCounter.set(0)
+    }
+
     fun matchAcrossPacks(
         yPlane: ByteBuffer,
         width: Int,
@@ -28,7 +33,8 @@ class HybridVisualEngine(
         mode: VisionBackendMode,
         adaptiveLowLight: Boolean = true,
         yoloAssistEnabled: Boolean = true,
-        yoloTt100kEnabled: Boolean = false
+        yoloTt100kEnabled: Boolean = false,
+        activeSample: String? = null
     ): HybridEngineResult {
         val t0 = System.nanoTime()
         if (width <= 0 || height <= 0 || rowStride < width || packs.isEmpty()) {
@@ -50,32 +56,25 @@ class HybridVisualEngine(
             val enhancedBytes = ByteArray(outW * outH)
             queryEnhanced.get(0, 0, enhancedBytes)
 
-            val runOrb = mode == VisionBackendMode.ORB_ONLY || mode == VisionBackendMode.HYBRID_AUTO
-            val (orbKpCount, orbResults) = if (runOrb) {
-                orbEngine.matchEnhancedMatPerPack(queryEnhanced, packs, t0)
-            } else {
-                0 to emptyList()
-            }
+            val (orbKpCount, orbResults) = orbEngine.matchEnhancedMatPerPack(queryEnhanced, packs, t0)
             val orbMap = orbResults.associate { it.first.packId to it.second }
-            val bestOrbInliers = orbResults.maxOfOrNull { it.second.inliers } ?: 0
-
-            val anyPackHasVpr = packs.any { p -> p.templates.any { it.dlFeatures?.vprEmbedding != null } }
-            val anyPackHasXFeat = packs.any { p -> p.templates.any { it.dlFeatures?.xfeatDescriptors != null } }
-
-            // 在 HYBRID_AUTO 下：暗光 / ORB 未达到可靠内点 / 启用了 DL 主引擎时才触发 ONNX，兼顾帧率与暗光召回
-            val needDl = when (mode) {
-                VisionBackendMode.ORB_ONLY -> false
-                VisionBackendMode.DL_PRIMARY -> onnxEngine.hasAnyVisionModel()
-                VisionBackendMode.HYBRID_AUTO -> onnxEngine.hasAnyVisionModel() &&
-                    (illum.level != LowLightLevel.NORMAL || bestOrbInliers < OrbFeatureEngine.MIN_INLIERS_VALID)
-            }
-
-            val queryVpr = if (needDl && anyPackHasVpr) {
+            val enhanced = packs.filter { pack ->
+                when (pack.mode ?: mode) {
+                    VisionBackendMode.ORB_ONLY -> false
+                    VisionBackendMode.DL_PRIMARY -> true
+                    VisionBackendMode.HYBRID_AUTO -> illum.level != LowLightLevel.NORMAL ||
+                        (orbMap[pack.packId]?.inliers ?: 0) < OrbFeatureEngine.MIN_INLIERS_VALID
+                }
+            }.mapTo(hashSetOf()) { it.packId }
+            val deepTemplates = packs.filter { it.packId in enhanced }.flatMap { it.templates }
+            val anyPackHasVpr = deepTemplates.any { it.dlFeatures?.vprEmbedding != null }
+            val anyPackHasXFeat = deepTemplates.any { it.dlFeatures?.xfeatDescriptors != null }
+            val queryVpr = if (anyPackHasVpr) {
                 onnxEngine.extractVprFromEnhancedGray(enhancedBytes, outW, outH)
             } else {
                 null
             }
-            val queryXFeat = if (needDl && anyPackHasXFeat) {
+            val queryXFeat = if (anyPackHasXFeat) {
                 onnxEngine.extractXFeatFromGray(enhancedBytes, outW, outH)
             } else {
                 null
@@ -83,8 +82,8 @@ class HybridVisualEngine(
 
             // YOLO 地标辅助检测每 4 帧执行一次，降低端侧算力开销
             val frameIdx = frameCounter.incrementAndGet()
-            val anyYoloOn = (yoloAssistEnabled && onnxEngine.hasYoloModel()) ||
-                (yoloTt100kEnabled && onnxEngine.hasTt100kModel())
+            val anyYoloOn = mode != VisionBackendMode.ORB_ONLY && ((yoloAssistEnabled && onnxEngine.hasYoloModel()) ||
+                (yoloTt100kEnabled && onnxEngine.hasTt100kModel()))
             val yoloDetections = if (anyYoloOn && mode != VisionBackendMode.ORB_ONLY) {
                 if (frameIdx % 4 == 1) {
                     val coco = if (yoloAssistEnabled && onnxEngine.hasYoloModel()) {
@@ -113,40 +112,25 @@ class HybridVisualEngine(
                 val detail = evaluateSinglePack(
                     pack = pack,
                     orbRes = orbRes,
-                    queryVpr = queryVpr,
-                    queryXFeat = queryXFeat,
+                    queryVpr = queryVpr.takeIf { pack.packId in enhanced },
+                    queryXFeat = queryXFeat.takeIf { pack.packId in enhanced },
                     yoloDetections = yoloDetections,
                     illum = illum,
-                    mode = mode
+                    mode = if ((pack.mode ?: mode) == VisionBackendMode.ORB_ONLY) VisionBackendMode.ORB_ONLY else VisionBackendMode.HYBRID_AUTO
                 )
                 perPackDetails += (pack to detail)
             }
 
-            // 按逻辑来向 (routeId::approach) 取最高融合得分，避免同向白天/夜间数据包相互冲突
-            val bestByLogicalKey = perPackDetails
-                .groupBy { it.first.logicalRouteKey }
-                .mapValues { (_, group) ->
-                    group.maxWithOrNull(
-                        compareBy<Pair<MultiPackMatchInput, HybridMatchDetail>> { it.second.fusedConfidence }
-                            .thenBy { it.second.orbInliers }
-                            .thenBy { it.second.xfeatInliers }
-                    )!!
-                }
-                .values
-                .sortedByDescending { it.second.fusedConfidence }
-
-            val top = bestByLogicalKey.getOrNull(0)
-            val second = bestByLogicalKey.getOrNull(1)
+            val ranked = RouteSelection.rank(perPackDetails)
+            val top = RouteSelection.stableWinner(perPackDetails, ranked.firstOrNull(), activeSample)
+            val second = ranked.getOrNull(1)
             val topDetail = top?.second
             val secondScore = second?.second?.fusedConfidence ?: 0.0
-            val conflict = topDetail != null &&
-                topDetail.bestLandmarkId != null &&
-                second?.second?.bestLandmarkId != null &&
-                (topDetail.fusedConfidence - secondScore) < CONFLICT_SCORE_MARGIN
+            val conflict = RouteSelection.conflicts(perPackDetails, CONFLICT_SCORE_MARGIN)
 
             val totalMs = (System.nanoTime() - t0) / 1_000_000.0
             HybridEngineResult(
-                backendUsed = mode,
+                backendUsed = top?.first?.mode ?: mode,
                 illumination = illum,
                 orbKeypoints = orbKpCount,
                 bestPackId = top?.first?.packId,
@@ -183,7 +167,7 @@ class HybridVisualEngine(
         val orbGood = orbRes?.goodMatches ?: 0
 
         for (tpl in pack.templates) {
-            val orbScoreForTpl = if (orbRes?.bestLandmarkId == tpl.id && orbInliers >= OrbFeatureEngine.MIN_INLIERS_VALID) {
+            val orbScoreForTpl = if (orbRes?.bestSequenceIndex == tpl.sequenceIndex && orbRes.bestLandmarkId == tpl.id && orbInliers >= OrbFeatureEngine.MIN_INLIERS_VALID) {
                 (orbInliers / 25.0).coerceIn(0.0, 1.0)
             } else {
                 0.0
@@ -209,12 +193,12 @@ class HybridVisualEngine(
                 0
             }
 
-            val yoloBoost = computeYoloKeywordBoost(tpl.id, yoloDetections)
+            val yoloBoost = computeYoloKeywordBoost(tpl.note, yoloDetections)
             val eval = fuseTemplateScores(
                 mode = mode,
                 illumLevel = illum.level,
                 orbScore = orbScoreForTpl,
-                orbInliers = if (orbRes?.bestLandmarkId == tpl.id) orbInliers else 0,
+                orbInliers = if (orbRes?.bestSequenceIndex == tpl.sequenceIndex && orbRes.bestLandmarkId == tpl.id) orbInliers else 0,
                 xfeatInliers = xfInliers,
                 vprCosine = vprCos,
                 yoloBoost = yoloBoost
@@ -250,7 +234,7 @@ class HybridVisualEngine(
             triggerCommand = bestTpl?.triggerCommand ?: CommandType.NONE,
             leadTimeMs = bestTpl?.leadTimeMs ?: 0,
             matchedBy = bestMatchedBy,
-            hitRegion = orbRes?.takeIf { it.bestLandmarkId == bestTpl?.id }?.hitRegion
+            hitRegion = orbRes?.takeIf { it.bestSequenceIndex == bestTpl?.sequenceIndex && it.bestLandmarkId == bestTpl.id }?.hitRegion
         )
     }
 

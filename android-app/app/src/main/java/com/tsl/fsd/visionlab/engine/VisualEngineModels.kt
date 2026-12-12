@@ -7,9 +7,9 @@ enum class VisionBackendMode(
     val labelZh: String,
     val descZh: String
 ) {
-    ORB_ONLY("ORB_ONLY", "仅 OpenCV ORB", "Phase 1 传统基线，最低 CPU 占用"),
-    HYBRID_AUTO("HYBRID_AUTO", "ORB + 暗光 DL 融合", "推荐：正常光 ORB 主导，暗光自动融合 VPR/XFeat"),
-    DL_PRIMARY("DL_PRIMARY", "深度模型主引擎", "优先 XFeat/VPR ONNX，适合极暗地库验证");
+    ORB_ONLY("ORB_ONLY", "节能", "只用 ORB，关闭深度推理与目标检测"),
+    HYBRID_AUTO("HYBRID_AUTO", "均衡", "推荐：正常光 ORB 主导，暗光自动融合 VPR/XFeat"),
+    DL_PRIMARY("DL_PRIMARY", "增强", "保留 ORB，使用可用的深度特征加强复核");
 
     companion object {
         fun fromWireName(value: String?): VisionBackendMode =

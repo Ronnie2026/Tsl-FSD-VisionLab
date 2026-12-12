@@ -122,7 +122,7 @@ object LensCameraResolver {
         )
 
         return when (val choice = chooseUltraWide(minZoom, baselineFov, candidates)) {
-            is UltraWideChoice.Zoom -> default.copy(zoomRatio = choice.ratio, statusText = "0.5× 变焦", effectiveLens = LensType.LENS_0_5X)
+            is UltraWideChoice.Zoom -> default.copy(zoomRatio = choice.ratio, statusText = "${choice.ratio}× 变焦", effectiveLens = LensType.LENS_0_5X)
             is UltraWideChoice.AuxCamera -> {
                 val selector = if (choice.logicalCameraId != null) {
                     CameraSelector.Builder()

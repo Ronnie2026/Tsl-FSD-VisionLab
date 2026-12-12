@@ -204,7 +204,8 @@ class VisionStateMachine(
         var lastSequenceIndex: Int = -1,
         var forwardStreak: Int = 0,
         var reverseStreak: Int = 0,
-        var lastTriggerMs: Long = -1_000_000L,
+        val consumed: MutableMap<Int, Long> = mutableMapOf(),
+        var progressed: Boolean = false,
         var lastMatchedTimestampMs: Long = -1L,
         var missedFramesSinceMatch: Int = 0
     )
@@ -447,6 +448,7 @@ class VisionStateMachine(
             }
 
             // 超出时序容错窗口或连续掉帧过多：重置局部序列进度，避免远期旧帧误串联
+            state.progressed = false
             state.lastSequenceIndex = -1
             state.forwardStreak = 0
             state.reverseStreak = 0
@@ -510,6 +512,7 @@ class VisionStateMachine(
                 }
             }
             sequenceIndex > state.lastSequenceIndex -> {
+                state.progressed = true
                 state.lastSequenceIndex = sequenceIndex
                 state.forwardStreak += 1
                 state.reverseStreak = 0
@@ -522,6 +525,7 @@ class VisionStateMachine(
             }
             else -> {
                 state.lastSequenceIndex = sequenceIndex
+                state.progressed = false
                 state.reverseStreak += 1
                 state.forwardStreak = 0
                 state.entryConfirmed = false
@@ -583,7 +587,11 @@ class VisionStateMachine(
             )
         }
 
-        if ((timestampMs - state.lastTriggerMs) < cooldownMs) {
+        if (!state.progressed) {
+            return DecisionOutput(geoState = currentGeoState, suppressReason = "awaiting_progress")
+        }
+        val consumedAt = state.consumed[sequenceIndex]
+        if (consumedAt != null) {
             return DecisionOutput(
                 command = CommandType.NONE,
                 geoState = currentGeoState,
@@ -593,12 +601,12 @@ class VisionStateMachine(
                 routeVersion = routeVersion,
                 approach = approach,
                 landmarkId = landmarkId,
-                suppressReason = "cooldown_active",
+                suppressReason = if (timestampMs - consumedAt < cooldownMs) "cooldown_active" else "already_announced",
                 latencyMs = latencyMs
             )
         }
 
-        state.lastTriggerMs = timestampMs
+        state.consumed[sequenceIndex] = timestampMs
         return DecisionOutput(
             command = triggerCommand,
             geoState = currentGeoState,

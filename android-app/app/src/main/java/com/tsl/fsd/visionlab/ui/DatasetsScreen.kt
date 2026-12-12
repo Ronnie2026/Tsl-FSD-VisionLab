@@ -104,6 +104,7 @@ private fun rememberCaptureExport(): CaptureExportAction {
 }
 
 internal data class DatasetDraft(
+    val parentRoute: OrbRoutePack? = null,
     val editingPackId: String? = null,
     val name: String = "",
     val approach: String = "南向北",
@@ -116,6 +117,7 @@ internal data class DatasetDraft(
 )
 
 private fun OrbRoutePack.toDraft() = DatasetDraft(
+    parentRoute = this,
     editingPackId = packId,
     name = displayName,
     approach = approach,
@@ -132,6 +134,7 @@ private fun OrbRoutePack.toDraft() = DatasetDraft(
 @Composable
 fun DatasetsScreen(
     container: AppContainer,
+    parentRoute: OrbRoutePack? = null,
     recordingScene: SceneRecord? = null,
     editingPack: OrbRoutePack? = null,
     onExit: () -> Unit = {}
@@ -144,7 +147,10 @@ fun DatasetsScreen(
     var draft by remember(recordingScene, editingPack) {
         mutableStateOf(editingPack?.toDraft() ?: recordingScene?.let {
             DatasetDraft(
-                name = "${it.name} · 走法 ${it.datasetIds.size + 1}",
+                parentRoute = parentRoute,
+                name = parentRoute?.let { route ->
+                    "${route.routeName} · 视角 ${datasets.count { d -> d.routeGroupId == route.routeGroupId } + 1}"
+                } ?: "${it.name} · 路线 ${it.datasetIds.size + 1}",
                 approach = "",
                 recordingScene = it
             )
@@ -223,7 +229,7 @@ fun DatasetsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.VideoFile, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(30.dp))
-                    Text("还没有数据集", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text("还没有样本", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     Text(
                         text = "新建后可录制视频、标记路线提示。",
                         color = TextSecondary,
@@ -247,6 +253,7 @@ fun DatasetsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Text(if (ds.enabled) "已启用 · ${ds.routeName}" else "待验证 · ${ds.routeName}", color = AccentCyan, fontSize = 12.sp)
                                 Text(ds.displayName, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
                                     text = "${ds.approach} · ${ds.lighting} · ${ds.lens.wireName}${if (ds.allowGarageInherit) " · 支持地库续接" else ""}",
@@ -297,7 +304,7 @@ fun DatasetsScreen(
                                         }
                                     ) {
                                         Text(
-                                            text = if (enriching) "提取中..." else "补提 M5 深度特征 (VPR/XFeat)",
+                                            text = if (enriching) "提取中..." else "补充暗光特征",
                                             fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false
@@ -467,7 +474,7 @@ fun DatasetsScreen(
 
 internal fun evaluateLabelHealth(labels: List<LabelEntry>, durationSec: Float): Pair<Boolean, String> {
     if (labels.isEmpty()) {
-        return false to "尚未打点：单弯可直接点「整段→左转/右转」；多路口请播放视频，在转弯前 2~3 秒点对应方向。"
+        return false to "尚未打点：请先添加地标和转向提示。"
     }
     val sorted = labels.sortedBy { it.videoSeconds ?: 0.0 }
     val hasTrigger = sorted.any {
@@ -479,7 +486,7 @@ internal fun evaluateLabelHealth(labels: List<LabelEntry>, durationSec: Float): 
     if (sorted.size == 1) {
         val sec = sorted.first().videoSeconds ?: 0.0
         if (sec < 2.0) {
-            return false to "⚠️ 唯一标点在 ${"%.1f".format(sec)}s（2 秒内），系统无法自动向前补全前置帧，请在前段补 1 个「过渡地标」或改用「整段→…」。"
+            return false to "⚠️ 唯一标点在 ${"%.1f".format(sec)}s（2 秒内），系统无法自动向前补全前置帧，请在前段补 1 个「过渡地标」。"
         }
         return true to "✓ 已标 1 个触发点（保存时将自动向前 2 秒抽取前置过渡帧）；也可手动再补 1 个「过渡地标」更稳。"
     }

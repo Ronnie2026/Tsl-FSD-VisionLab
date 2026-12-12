@@ -32,7 +32,9 @@ data class OrbKeyframeTemplate(
     val isTriggerPoint: Boolean,
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
-    val dlFeatures: DlKeyframeFeatures? = null
+    val dlFeatures: DlKeyframeFeatures? = null,
+    val note: String = "",
+    val videoSeconds: Double? = null
 )
 
 data class OrbMatchResult(
@@ -52,7 +54,8 @@ data class OrbMatchResult(
 data class MultiPackMatchInput(
     val packId: String,
     val templates: List<OrbKeyframeTemplate>,
-    val logicalRouteKey: String = packId
+    val logicalRouteKey: String = packId,
+    val mode: VisionBackendMode? = null
 )
 
 data class MultiPackMatchResult(

@@ -75,7 +75,7 @@ class CommandDispatcher(context: Context) {
     private fun loadConfig(): GatewayConfig {
         val defaults = GatewayConfig()
         return GatewayConfig(
-            externalDispatchEnabled = prefs.getBoolean("external_dispatch", defaults.externalDispatchEnabled),
+            externalDispatchEnabled = false, // 1.0 trial is local HUD and speech only
             dryRun = prefs.getBoolean("dry_run", defaults.dryRun),
             ttsEnabled = prefs.getBoolean("tts_enabled", defaults.ttsEnabled),
             gpsFenceActivationVoiceEnabled = prefs.getBoolean("voice_gps", defaults.gpsFenceActivationVoiceEnabled),

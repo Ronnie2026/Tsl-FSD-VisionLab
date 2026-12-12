@@ -68,10 +68,6 @@ import java.io.File
 fun GatewayScreen(container: AppContainer) {
     val context = LocalContext.current
     val cfg by container.gatewayConfig.collectAsState()
-    val logs by container.dispatchLogs.collectAsState()
-    val esp32Hex by container.lastEsp32Hex.collectAsState()
-    val wsState by container.wsState.collectAsState()
-    val lens by container.selectedLens.collectAsState()
     val selfCheckResults by container.selfCheckResults.collectAsState()
     val onnxStatuses by container.onnxModelStatuses.collectAsState()
 
@@ -92,8 +88,8 @@ fun GatewayScreen(container: AppContainer) {
         }
     }
 
+    var advanced by remember { mutableStateOf(false) }
     var expandActivationDetails by remember { mutableStateOf(false) }
-    var expandExternalDetails by remember { mutableStateOf(false) }
     var expandAdvancedDlModels by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
     val crashCount = remember(showLogDialog) { AppLogManager.crashLogCount() }
@@ -118,7 +114,7 @@ fun GatewayScreen(container: AppContainer) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("提醒与外部互通", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("语音提醒", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -190,137 +186,12 @@ fun GatewayScreen(container: AppContainer) {
                     }
                 }
 
-                // 外部指令互通（默认折叠）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("外部指令互通（ESP32 / Webhook / WS）", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            text = when {
-                                !cfg.externalDispatchEnabled -> "已关闭（仅本地语音）"
-                                cfg.dryRun -> "模拟模式 (Dry-Run)"
-                                else -> "实发模式 · 向车辆外部接口发送指令"
-                            },
-                            color = if (!cfg.externalDispatchEnabled) TextSecondary else if (cfg.dryRun) WarnAmber else AccentCyan,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Switch(
-                        checked = cfg.externalDispatchEnabled,
-                        onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(externalDispatchEnabled = it) } }
-                    )
-                }
-
-                Text(
-                    text = if (expandExternalDetails) "▾ 收起网络参数与 ESP32 帧" else "▸ 展开网络地址 / Dry-Run / 13B 报文测试",
-                    color = AccentCyan,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clickable { expandExternalDetails = !expandExternalDetails }
-                )
-
-                if (expandExternalDetails) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("模拟模式 Dry-Run（勾选仅日志不上车）", color = TextPrimary, fontSize = 12.sp)
-                        Switch(
-                            checked = cfg.dryRun,
-                            onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(dryRun = it) } }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("HTTP Webhook", color = TextPrimary, fontSize = 12.sp)
-                        Switch(
-                            checked = cfg.webhookEnabled,
-                            onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(webhookEnabled = it) } }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = cfg.webhookUrl,
-                        onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webhookUrl = url) } },
-                        label = { Text("Webhook URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("WebSocket ($wsState)", color = TextPrimary, fontSize = 12.sp)
-                        Switch(
-                            checked = cfg.webSocketEnabled,
-                            onCheckedChange = { container.dispatcher.updateConfig { c -> c.copy(webSocketEnabled = it) } }
-                        )
-                    }
-                    OutlinedTextField(
-                        value = cfg.webSocketUrl,
-                        onValueChange = { url -> container.dispatcher.updateConfig { it.copy(webSocketUrl = url) } },
-                        label = { Text("WebSocket URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Button(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            onClick = { container.dispatcher.connectWebSocket() }
-                        ) {
-                            Text("连接 WS", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            onClick = { container.dispatcher.disconnectWebSocket() }
-                        ) {
-                            Text("断开", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                        }
-                        Button(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            onClick = {
-                                container.dispatcher.dispatch(
-                                    command = CommandType.LEFT_TURN,
-                                    routeId = "manual_test",
-                                    routeVersion = "v1.0",
-                                    approach = "manual",
-                                    lens = lens,
-                                    confidence = 0.95,
-                                    matchedFrames = 4,
-                                    leadTimeMs = 2500,
-                                    geoState = GeoState.IN_FENCE
-                                )
-                            }
-                        ) {
-                            Text("测试外发 L", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    Text("ESP32 13B 帧：$esp32Hex", color = TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                    logs.take(5).forEach { log ->
-                        Text(
-                            text = "#${log.seq} [${log.channel}] ${log.command.shortCode} ${log.status} · ${log.detail}",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
             }
         }
-
+        TextButton(onClick = { advanced = !advanced }) {
+            Text(if (advanced) "收起模型管理与诊断" else "模型管理与诊断")
+        }
+        if (advanced) {
         // 3. 安全规则自检与运行日志
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
@@ -363,6 +234,7 @@ fun GatewayScreen(container: AppContainer) {
             }
         }
 
+        }
         // 4. M5 暗光深度学习引擎 (ONNX Runtime + NNAPI)
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
@@ -370,13 +242,7 @@ fun GatewayScreen(container: AppContainer) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("视觉引擎", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(
-                    text = "针对地下暗光、雨夜、强逆光自动启用 Gamma+CLAHE 增强与 XFeat/VPR 深度模型融合。",
-                    color = TextSecondary,
-                    fontSize = 11.sp
-                )
-
+                Text("默认识别策略", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -390,6 +256,7 @@ fun GatewayScreen(container: AppContainer) {
                     }
                 }
                 Text(cfg.visionBackendMode.descZh, color = AccentCyan, fontSize = 11.sp)
+                if (advanced) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -426,7 +293,7 @@ fun GatewayScreen(container: AppContainer) {
                 val yoloReady = onnxStatuses[OnnxModelKind.YOLO_LANDMARK]?.loaded == true
                 val tt100kReady = onnxStatuses[OnnxModelKind.YOLO_TT100K]?.loaded == true
                 Text(
-                    text = "内置模型：XFeat ${if (xfeatReady) "✓" else "✗"} · VPR ${if (vprReady) "✓" else "✗"} · COCO ${if (yoloReady) "✓" else "✗"} · TT100K ${if (tt100kReady) "✓" else "✗"}",
+                    text = "按需加载，当前就绪：XFeat ${if (xfeatReady) "✓" else "✗"} · VPR ${if (vprReady) "✓" else "✗"} · COCO ${if (yoloReady) "✓" else "✗"} · TT100K ${if (tt100kReady) "✓" else "✗"}",
                     color = if (xfeatReady && vprReady) AccentCyan else TextSecondary,
                     fontSize = 12.sp
                 )
@@ -462,7 +329,7 @@ fun GatewayScreen(container: AppContainer) {
                 }
 
                 Text(
-                    "以上两项只在识别页「标记物」开启时推理并画框；日常识别关闭标记物可省算力，不影响 ORB 识别与提示。",
+                    "节能模式关闭目标推理。均衡和增强模式下，检测结果可辅助评分。调试面板的显示框只控制显示。",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
@@ -541,6 +408,7 @@ fun GatewayScreen(container: AppContainer) {
                     }
                 }
             }
+        }
         }
     }
 

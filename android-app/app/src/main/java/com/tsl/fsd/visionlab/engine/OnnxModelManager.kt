@@ -37,7 +37,7 @@ class OnnxModelManager(context: Context) {
                     AppLogManager.e(TAG, "OrtEnvironment init failed", it)
                 }.getOrNull()
             }
-            reloadAllLocked()
+            // Sessions are created lazily on the first request for each model.
         }
     }
 
@@ -50,6 +50,7 @@ class OnnxModelManager(context: Context) {
     }
 
     fun getSession(kind: OnnxModelKind): OrtSession? = synchronized(lock) {
+        if (kind !in sessions && kind !in _statuses.value && env != null) loadSingleLocked(kind)
         sessions[kind]
     }
 
@@ -87,7 +88,7 @@ class OnnxModelManager(context: Context) {
     fun hasCustomModel(kind: OnnxModelKind): Boolean = File(modelsDir, kind.defaultFileName).exists()
 
     private fun reloadAllLocked() {
-        OnnxModelKind.entries.forEach { loadSingleLocked(it) }
+        sessions.keys.toList().forEach { loadSingleLocked(it) }
     }
 
     private fun loadSingleLocked(kind: OnnxModelKind) {

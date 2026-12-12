@@ -177,11 +177,19 @@ fun DriveScreen(
         hasLocationPerm = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             hasLocationPerm
-        if (hasLocationPerm) container.startAllSensors()
     }
 
-    LaunchedEffect(hasLocationPerm) {
-        if (hasLocationPerm) container.startAllSensors()
+    var foreground by remember { mutableStateOf(false) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, _ ->
+            foreground = lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(hasLocationPerm, detectionEnabled, foreground, indoorMode) {
+        if (hasLocationPerm && detectionEnabled && foreground && !indoorMode) container.startAllSensors()
+        onDispose { container.stopSensors() }
     }
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
@@ -192,7 +200,8 @@ fun DriveScreen(
     var lensStatus by remember { mutableStateOf("") }
     val rotation = rememberCameraDisplayRotation()
     var showDebug by remember { mutableStateOf(false) }
-    var showLogo by remember { mutableStateOf(true) }
+    var wideAvailable by remember { mutableStateOf(false) }
+    var wideLabel by remember { mutableStateOf("超广角") }
     var analysisFrame by remember { mutableStateOf(0 to 0) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -221,9 +230,10 @@ fun DriveScreen(
             val ready = java.util.concurrent.atomic.AtomicReference<CameraCalibration?>(null)
             var lastAnalyzeMs = 0L
             imageAnalysis.setAnalyzer(analysisExecutor) { image ->
-                val now = System.currentTimeMillis()
+                try {
+                val now = android.os.SystemClock.elapsedRealtime()
                 val calibration = ready.get()
-                if (calibration != null && now - lastAnalyzeMs >= 180L) {
+                if (calibration != null && now - lastAnalyzeMs >= container.frameIntervalMs) {
                     lastAnalyzeMs = now
                     analysisFrame = image.width to image.height
                     val yPlane = image.planes[0]
@@ -235,7 +245,7 @@ fun DriveScreen(
                         calibration
                     )
                 }
-                image.close()
+                } finally { image.close() }
             }
             provider.unbindAll()
             val cam = provider.bindToLifecycle(lifecycleOwner, binding.selector, preview, imageAnalysis)
@@ -279,17 +289,26 @@ fun DriveScreen(
         }
     }
 
-    LaunchedEffect(cameraProviderRef, previewViewRef) {
+    LaunchedEffect(cameraProviderRef, previewViewRef, detectionEnabled, foreground) {
         val provider = cameraProviderRef ?: return@LaunchedEffect
         val previewView = previewViewRef ?: return@LaunchedEffect
-        // Only this model's legacy local captures have a verified vendor restriction.
-        if (Build.MODEL == "NX888J" &&
-            LensCameraResolver.resolve(context, provider, LensType.LENS_0_5X).effectiveLens == LensType.LENS_1X
-        ) container.confirmLegacyMainCamera()
+        if (!detectionEnabled || !foreground) {
+            analysisUseCase = null
+            container.bindRecognitionCamera(null)
+            provider.unbindAll()
+            cameraRef = null
+            lensStatus = "已暂停"
+            return@LaunchedEffect
+        }
+        val wide = LensCameraResolver.resolve(context, provider, LensType.LENS_0_5X)
+        wideAvailable = wide.effectiveLens == LensType.LENS_0_5X
+        wideLabel = if (wide.zoomRatio < 1f) "${wide.zoomRatio}×" else "超广角"
+        if (!wideAvailable) container.confirmLegacyMainCamera()
         bindLens(provider, previewView, selectedLens)
     }
 
     fun requestLens(lens: LensType) {
+        if (!detectionEnabled || !foreground || lens == selectedLens) return
         val provider = cameraProviderRef ?: return
         bindLens(provider, previewViewRef ?: return, lens)
     }
@@ -422,15 +441,20 @@ fun DriveScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = if (boundDatasetCount == 0) "还没有可识别的路线样本"
-                            else "${decision.geoState.labelZh} · ${decision.suppressReason.ifEmpty { "检测中" }}",
+                            text = when {
+                                !detectionEnabled -> "已暂停"
+                                boundDatasetCount == 0 -> "请先录制路线"
+                                decision.command != CommandType.NONE -> "路线已确认"
+                                else -> recognitionStatus(decision.suppressReason)
+                            },
                             color = Color(0xE6FFFFFF),
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "$activeSceneCount 场景 · $boundDatasetCount 样本 · $dispatchStatus",
+                            text = if (indoorMode) "纯视觉测试 · 已跳过围栏"
+                                else "$activeSceneCount 场景 · $boundDatasetCount 样本 · $dispatchStatus",
                             color = Color(0xB3FFFFFF),
                             fontSize = 9.sp,
                             maxLines = 1,
@@ -460,14 +484,7 @@ fun DriveScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            QuickChip(
-                                selected = showLogo,
-                                onClick = { showLogo = !showLogo }
-                            ) { Text("LOGO", fontSize = 10.sp, maxLines = 1, color = if (showLogo) TextPrimary else TextSecondary) }
-                            QuickChip(
-                                selected = observeBoxes,
-                                onClick = { container.setObservationEnabled(!observeBoxes) }
-                            ) { Text("标记物", fontSize = 10.sp, maxLines = 1, color = if (observeBoxes) TextPrimary else TextSecondary) }
+                            if (wideAvailable && detectionEnabled) {
                             QuickChip(
                                 selected = selectedLens == LensType.LENS_1X,
                                 onClick = { requestLens(LensType.LENS_1X) }
@@ -475,15 +492,8 @@ fun DriveScreen(
                             QuickChip(
                                 selected = selectedLens == LensType.LENS_0_5X,
                                 onClick = { requestLens(LensType.LENS_0_5X) }
-                            ) { Text("0.5×", fontSize = 10.sp, maxLines = 1, color = if (selectedLens == LensType.LENS_0_5X) TextPrimary else TextSecondary) }
-                            QuickChip(
-                                selected = indoorMode,
-                                onClick = { container.setIndoorVisualTestMode(true) }
-                            ) { Text("纯视觉", fontSize = 10.sp, maxLines = 1, color = if (indoorMode) TextPrimary else TextSecondary) }
-                            QuickChip(
-                                selected = !indoorMode,
-                                onClick = { container.setIndoorVisualTestMode(false) }
-                            ) { Text("传感器", fontSize = 10.sp, maxLines = 1, color = if (!indoorMode) TextPrimary else TextSecondary) }
+                            ) { Text(wideLabel, fontSize = 10.sp, maxLines = 1, color = if (selectedLens == LensType.LENS_0_5X) TextPrimary else TextSecondary) }
+                            }
                             QuickChip(
                                 selected = showDebug,
                                 onClick = { showDebug = !showDebug }
@@ -529,18 +539,6 @@ fun DriveScreen(
                             )
                         }
                     }
-                }
-
-                // LOGO 水印贴画面左下，转向横幅出现时被其遮住，不另占空间
-                if (hasCameraPerm && showLogo) {
-                    Text(
-                        text = "VisionLab",
-                        color = Color(0x8CFFFFFF),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 8.dp)
-                    )
                 }
 
                 // 大号通栏高对比度转向 HUD 横幅
@@ -595,6 +593,14 @@ fun DriveScreen(
     }
 
     val debugPanel: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { container.setObservationEnabled(!observeBoxes) }) {
+                Text(if (observeBoxes) "隐藏框" else "显示框")
+            }
+            TextButton(onClick = { container.setIndoorVisualTestMode(!indoorMode) }) {
+                Text(if (indoorMode) "结束纯视觉测试" else "纯视觉测试")
+            }
+        }
         DriveDebugPanel(
             container = container,
             totalDatasets = orbPacks.size,
@@ -810,4 +816,15 @@ private fun DetectionOverlay(
             )
         }
     }
+}
+
+internal fun recognitionStatus(reason: String) = when (reason) {
+    "out_of_fence" -> "待机 · 等待接近场景"
+    "gps_lost_unverified" -> "等待定位或信标"
+    "no_landmark_match", "no_landmark_match_in_window" -> "正在寻找地标"
+    "ambiguous_conflict" -> "路线有歧义，暂停提示"
+    "non_trigger_landmark", "awaiting_progress", "insufficient_consecutive_frames" -> "正在确认路线"
+    "approach_mismatch" -> "行进方向不符"
+    "already_announced", "cooldown_active" -> "已提示 · 继续跟踪"
+    else -> if (reason.isEmpty() || '_' in reason) "正在确认路线" else reason
 }

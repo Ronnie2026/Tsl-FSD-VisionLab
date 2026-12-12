@@ -1,6 +1,9 @@
 package com.tsl.fsd.visionlab.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +65,7 @@ import com.tsl.fsd.visionlab.ui.theme.WarnAmber
 @Composable
 fun ScenesScreen(
     container: AppContainer,
-    onRecord: (SceneRecord) -> Unit,
+    onRecord: (SceneRecord, OrbRoutePack?) -> Unit,
     onEdit: (OrbRoutePack) -> Unit,
     onOpenLibrary: () -> Unit
 ) {
@@ -76,6 +79,10 @@ fun ScenesScreen(
     var datasetPickerScene by remember { mutableStateOf<SceneRecord?>(null) }
     var expandedSceneId by remember { mutableStateOf<String?>(null) }
 
+    androidx.compose.runtime.DisposableEffect(expandedSceneId) {
+        if (expandedSceneId != null) container.locationTracker.start()
+        onDispose { container.locationTracker.stop() }
+    }
     val datasetsById = remember(datasets) { datasets.associateBy { it.packId } }
 
     Column(
@@ -122,6 +129,7 @@ fun ScenesScreen(
 
         scenes.forEach { scene ->
             val boundDatasets = scene.datasetIds.mapNotNull { datasetsById[it] }
+            val routes = boundDatasets.groupBy { it.routeGroupId }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = CardDark),
@@ -139,10 +147,10 @@ fun ScenesScreen(
                             Text(
                                 text = when {
                                     boundDatasets.isEmpty() -> "还没有路线"
-                                    !scene.enabled -> "${boundDatasets.size} 条走法 · 识别已暂停"
+                                    !scene.enabled -> "${routes.size} 条路线 · ${boundDatasets.size} 个样本 · 识别已暂停"
                                     boundDatasets.none { it.enabled && it.keyframes.isNotEmpty() } ->
                                         "${boundDatasets.size} 个样本 · 无启用样本"
-                                    else -> "${boundDatasets.size} 条走法 · 已加入场景识别"
+                                    else -> "${routes.size} 条路线 · ${boundDatasets.size} 个样本 · 已加入场景识别"
                                 },
                                 color = TextSecondary,
                                 fontSize = 12.sp
@@ -154,11 +162,25 @@ fun ScenesScreen(
                         )
                     }
 
-                    boundDatasets.forEach { route ->
-                        OutlinedButton(onClick = { onEdit(route) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(route.displayName, maxLines = 1)
-                            Spacer(Modifier.weight(1f))
-                            Text("标注")
+                    routes.values.forEach { views ->
+                        val route = views.first()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(route.routeName, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text("${views.size} 个视角", color = TextSecondary, fontSize = 12.sp)
+                            TextButton(onClick = { onRecord(scene, route) }) { Text("补录视角") }
+                        }
+                        views.forEach { sample ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).clickable { onEdit(sample) }) {
+                                    Text(sample.displayName, maxLines = 1)
+                                    Text("${sample.approach} · ${sample.lens.wireName} · " +
+                                        if (sample.enabled) "已启用" else "待验证", color = TextSecondary, fontSize = 12.sp)
+                                }
+                                TextButton(onClick = { onEdit(sample) }) { Text("标注") }
+                                Switch(checked = sample.enabled, onCheckedChange = {
+                                    container.toggleOrbPackEnabled(sample.packId, it)
+                                })
+                            }
                         }
                     }
 
@@ -168,8 +190,8 @@ fun ScenesScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(onClick = { onRecord(scene) }, modifier = Modifier.weight(1f)) {
-                            Text("录制路线")
+                        Button(onClick = { onRecord(scene, null) }, modifier = Modifier.weight(1f)) {
+                            Text("录制新路线")
                         }
                         TextButton(onClick = { expandedSceneId = if (expanded) null else scene.sceneId }) {
                             Text(if (expanded) "收起设置" else "场景设置")
@@ -177,6 +199,14 @@ fun ScenesScreen(
                     }
 
                     if (expanded) {
+                        Text("识别策略", fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            (listOf<VisionBackendMode?>(null) + VisionBackendMode.entries).forEach { mode ->
+                                FilterChip(selected = scene.policy == mode,
+                                    onClick = { container.setScenePolicy(scene.sceneId, mode) },
+                                    label = { Text(mode?.labelZh ?: "跟随设置") })
+                            }
+                        }
                         // GPS 电子围栏状态行
                         val geoFence = scene.geoFence
                         val gpsDistanceText = if (geoFence != null && gps.isFresh()) {

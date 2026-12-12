@@ -188,7 +188,8 @@ data class LabelEntry(
     val command: String,
     val leadTimeMs: Int = 2500,
     val landmarkNote: String = "",
-    val state: String = "candidate"
+    val state: String = "candidate",
+    val videoFingerprint: String? = null
 ) {
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("version", version)
@@ -203,6 +204,7 @@ data class LabelEntry(
         put("command", command)
         put("lead_time_ms", leadTimeMs)
         put("landmark_note", landmarkNote)
+        videoFingerprint?.let { put("video_fingerprint", it) }
         put("state", state)
     }
 
@@ -254,6 +256,7 @@ data class LabelEntry(
                     command = command,
                     leadTimeMs = o.optInt("lead_time_ms", 2500),
                     landmarkNote = o.optString("landmark_note", ""),
+                    videoFingerprint = o.optString("video_fingerprint", "").takeIf { it.isNotBlank() },
                     state = "candidate"
                 )
             }

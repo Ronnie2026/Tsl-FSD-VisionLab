@@ -591,6 +591,27 @@
     }
     let labels = [];
     let videoUrl = '';
+    let videoFingerprint = null;
+    let videoRequest = 0;
+
+    async function fingerprintVideo(file) {
+      if (!globalThis.crypto?.subtle) throw new Error('请从 localhost 或 127.0.0.1 打开工作台进行视频校验');
+      const block = 4 * 1024 * 1024;
+      const chunks = new Uint8Array(Math.ceil(file.size / block) * 32);
+      for (let offset = 0; offset < file.size; offset += block) {
+        const bytes = await file.slice(offset, offset + block).arrayBuffer();
+        const hash = await crypto.subtle.digest('SHA-256', bytes);
+        chunks.set(new Uint8Array(hash), (offset / block) * 32);
+      }
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', chunks));
+      return 'vl1:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    function validateVideo(items, id) {
+      const ids = new Set(items.map(item => item.video_fingerprint).filter(Boolean));
+      if (id) ids.add(id);
+      if (ids.size > 1) throw new Error('录像与现有标注不匹配，请先导出并清空当前标注。');
+    }
     let activeTab = 'video';
     const replay = initReplay(video, el, fileMode ? '目标识别需打开本机工作台'
       : !loopback ? '目标识别需使用 127.0.0.1 或 localhost 打开' : '');
@@ -734,6 +755,7 @@
       const sec = Number.isFinite(video.currentTime) && video.src ? Number(video.currentTime.toFixed(2)) : 0;
       labels.push({
         version: 1,
+        video_fingerprint: videoFingerprint,
         session_id: 'pc_studio_' + Date.now(),
         route_id: el('routeId').value.trim() || 'home_east',
         scenario: 'pc_studio_label',
@@ -771,9 +793,24 @@
       }
     });
 
-    el('videoFile').onchange = () => {
+    el('videoFile').onchange = async () => {
       const f = el('videoFile').files[0];
       if (!f) return;
+      const request = ++videoRequest;
+      try {
+        el('statusMsg').textContent = '正在校验录像…';
+        const id = await fingerprintVideo(f);
+        if (request !== videoRequest) return;
+        validateVideo(labels, id);
+        videoFingerprint = id;
+        el('statusMsg').textContent = '已校验录像 · ' + f.name;
+      } catch (error) {
+        if (request === videoRequest) {
+          el('videoFile').value = '';
+          el('statusMsg').textContent = error.message;
+        }
+        return;
+      }
       replay.reset();
       if (videoUrl) URL.revokeObjectURL(videoUrl);
       videoUrl = URL.createObjectURL(f);
@@ -788,6 +825,7 @@
         if (!Array.isArray(arr) || arr.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
           throw new Error('JSON 必须是标注对象数组');
         }
+        validateVideo(labels.concat(arr), videoFingerprint);
         labels = labels.concat(arr);
         if (arr[0]) {
           el('routeId').value = arr[0].route_id || el('routeId').value;
@@ -814,6 +852,7 @@
         if (labels.some(item => Number.isFinite(item.videoSeconds) && Math.abs(item.videoSeconds - sec) < 0.25)) return;
         labels.push({
           version: 1,
+          video_fingerprint: videoFingerprint,
           session_id: 'speech_review_' + Date.now(),
           route_id: el('routeId').value.trim() || 'home_east',
           scenario: 'speech_cue_backfill',
@@ -898,7 +937,7 @@
         await refreshInfo();
         el('publishBtn').disabled = false;
         const latest = await requestJson('/api/latest-labels');
-        if (Array.isArray(latest) && latest.length > 0 && !labels.length) {
+        if (Array.isArray(latest) && latest.length > 0 && !labels.length && !videoRequest) {
           labels = latest;
           renderList();
           if (activeTab === 'json') renderReviewTable();

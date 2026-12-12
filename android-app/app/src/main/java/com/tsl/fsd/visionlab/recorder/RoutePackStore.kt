@@ -5,11 +5,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import java.util.Base64
 import com.tsl.fsd.visionlab.engine.DlKeyframeFeatures
-import com.tsl.fsd.visionlab.engine.FrameSemanticAnalyzer
 import com.tsl.fsd.visionlab.engine.OnnxVisualEngine
-import com.tsl.fsd.visionlab.engine.OrbFeatureEngine
 import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
-import com.tsl.fsd.visionlab.engine.SemanticKeyframeRecord
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.tsl.fsd.visionlab.model.CommandType
@@ -17,8 +14,8 @@ import com.tsl.fsd.visionlab.model.GeoFence
 import com.tsl.fsd.visionlab.model.IndoorBeaconFence
 import com.tsl.fsd.visionlab.model.LabelEntry
 import com.tsl.fsd.visionlab.model.LensType
+import com.tsl.fsd.visionlab.engine.VisionBackendMode
 import com.tsl.fsd.visionlab.camera.CameraCalibration
-import com.tsl.fsd.visionlab.model.VoiceMemoEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -47,6 +44,7 @@ data class SceneRecord(
     val enabled: Boolean = true,
     val beaconGroupIds: List<String> = emptyList(),
     val datasetIds: List<String> = emptyList(),
+    val policy: VisionBackendMode? = null,
     val indoorFence: IndoorBeaconFence = IndoorBeaconFence(),
     val geoFence: GeoFence? = null,
     val createdAtMs: Long = 0L
@@ -71,9 +69,11 @@ data class OrbRoutePack(
     val semanticJsonPath: String = "",
     val excludedReferenceSignals: Set<String> = emptySet(),
     val routeReferenceSignals: Set<String>? = null,
-    val calibration: CameraCalibration? = null
+    val calibration: CameraCalibration? = null,
+    val routeGroupId: String = packId,
+    val routeName: String = displayName
 ) {
-    val logicalRouteKey: String get() = "$routeId::$approach"
+    val logicalRouteKey: String get() = routeGroupId
 
     fun totalKeypoints(): Int = keyframes.sumOf { it.descriptorRows }
 
@@ -117,12 +117,20 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             val parent = target.parentFile
             if (parent != null && !parent.exists()) parent.mkdirs()
             val tmpFile = File(parent ?: routesDir, "${target.name}.tmp")
-            tmpFile.writeText(text, Charsets.UTF_8)
-            if (!tmpFile.renameTo(target)) {
-                target.writeText(text, Charsets.UTF_8)
-                runCatching { tmpFile.delete() }
+            try {
+                tmpFile.writeText(text, Charsets.UTF_8)
+                java.nio.file.Files.move(tmpFile.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                tmpFile.delete()
             }
         }
+    }
+
+    internal fun saveSemantics(packId: String, json: String): String {
+        val output = File(File(routesDir, "semantic"), "${packId}_semantic_det.json")
+        writeTextAtomic(output, json)
+        return output.absolutePath
     }
 
     // -------------------- 信标分组管理 --------------------
@@ -277,11 +285,15 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                         enabled = enabled,
                         beaconGroupIds = groupIds,
                         datasetIds = datasetIds,
+                        policy = VisionBackendMode.entries.find { it.wireName == o.optString("policy") },
                         indoorFence = fence,
                         geoFence = geoFence,
                         createdAtMs = o.optLong("created_at_ms", 0L)
                     )
                 }
+            }.onFailure {
+                // Never migrate or activate a partially decoded scene list.
+                return emptyList()
             }
         }
         // 首次启动提供 2 个默认常用场景
@@ -313,6 +325,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 put("enabled", s.enabled)
                 put("beacon_group_ids", JSONArray(s.beaconGroupIds))
                 put("dataset_ids", JSONArray(s.datasetIds))
+                s.policy?.let { put("policy", it.wireName) }
                 put("created_at_ms", s.createdAtMs)
                 put("indoor_fence", encodeIndoorFenceObj(s.indoorFence))
                 if (s.geoFence != null) {
@@ -357,6 +370,10 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         saveAllScenes(updated)
     }
 
+    fun setScenePolicy(sceneId: String, policy: VisionBackendMode?) {
+        saveAllScenes(loadAllScenes().map { if (it.sceneId == sceneId) it.copy(policy = policy) else it })
+    }
+
     fun setSceneDatasets(sceneId: String, datasetIds: List<String>) {
         val cleanIds = datasetIds.distinct()
         val updated = loadAllScenes().map { s ->
@@ -382,164 +399,6 @@ class RoutePackStore internal constructor(private val routesDir: File) {
 
     // -------------------- 数据集管理（独立于场景生命周期） --------------------
 
-    fun saveDatasetFromVideo(
-        context: Context,
-        orbEngine: OrbFeatureEngine,
-        existingPackId: String? = null,
-        datasetName: String,
-        videoUri: Uri,
-        videoPathHint: String = "",
-        labels: List<LabelEntry>,
-        fence: GeoFence,
-        allowGarageInherit: Boolean,
-        approach: String = "南向北",
-        lighting: String = "白天",
-        lens: LensType = LensType.LENS_1X,
-        calibration: CameraCalibration? = null,
-        onnxEngine: OnnxVisualEngine? = null,
-        enableSemanticExport: Boolean = true,
-        voiceMemos: List<VoiceMemoEntry> = emptyList(),
-        excludedReferenceSignals: Set<String>? = null,
-        routeReferenceSignals: Set<String>? = null
-    ): Result<OrbRoutePack> = runCatching {
-        val cleanName = datasetName.trim().ifBlank { "未命名数据集" }
-        require(calibration == null || calibration.lens == lens) { "采集镜头与路线倍率不一致" }
-        require(labels.isNotEmpty()) { "请至少添加 1 条标定时间点后再保存数据集" }
-        require(orbEngine.init()) { "OpenCV 原生库初始化失败" }
-
-        val sorted = labels.sortedBy { it.videoSeconds ?: 0.0 }
-        val safeApproach = approach.trim().ifBlank { sorted.first().approach.ifBlank { "默认来向" } }
-        val safeLighting = lighting.trim().ifBlank { "白天" }
-        val existingPack = existingPackId?.let { id -> loadAllPacks().firstOrNull { it.packId == id } }
-        val packId = existingPack?.packId ?: "ds_${System.currentTimeMillis()}_${shortSha256Hex("$cleanName::$safeApproach::$safeLighting::${System.nanoTime()}")}"
-        val routeId = existingPack?.routeId ?: sanitizeRouteId(cleanName)
-
-        val retriever = MediaMetadataRetriever()
-        val keyframes = mutableListOf<OrbKeyframeTemplate>()
-        val semanticRecords = mutableListOf<SemanticKeyframeRecord>()
-        try {
-            retriever.setDataSource(context, videoUri)
-
-
-            val contextFrames = buildList {
-                sorted.forEachIndexed { i, mark ->
-                    val time = mark.videoSeconds ?: return@forEachIndexed
-                    val previous = sorted.getOrNull(i - 1)?.videoSeconds
-                    if (time >= 0.7 && mark.command != CommandType.NONE.wireName &&
-                        (previous == null || time - previous >= 3.0)
-                    ) {
-                        val leadIn = (time - 2.0).coerceAtLeast(0.1)
-                        add(mark.copy(
-                            videoSeconds = leadIn,
-                            command = CommandType.NONE.wireName,
-                            direction = CommandType.NONE.labelZh,
-                            leadTimeMs = 0,
-                            landmarkNote = ""
-                        ))
-                    }
-                }
-            }
-            (sorted + contextFrames).sortedBy { it.videoSeconds ?: 0.0 }.forEach { entry ->
-                val index = keyframes.size
-                val sec = entry.videoSeconds ?: 0.0
-                val bmp = retriever.getFrameAtTime(
-                    (sec * 1_000_000.0).toLong(),
-                    MediaMetadataRetriever.OPTION_CLOSEST
-                )
-                if (bmp != null) {
-                    val cmd = runCatching { CommandType.valueOf(entry.command) }
-                        .getOrElse { CommandType.fromLabelZh(entry.direction) }
-                    val lmId = entry.landmarkNote.trim()
-                        .takeIf { it.isNotEmpty() }
-                        ?: "${cleanName}_lm_$index"
-                    val tpl = orbEngine.extractFromBitmap(
-                        bitmap = bmp,
-                        id = lmId,
-                        sequenceIndex = index,
-                        isTriggerPoint = cmd != CommandType.NONE,
-                        triggerCommand = cmd,
-                        leadTimeMs = entry.leadTimeMs
-                    )
-                    val dl = if (tpl != null && onnxEngine?.hasAnyVisionModel() == true) {
-                        onnxEngine.extractKeyframeFeatures(bmp)
-                    } else {
-                        null
-                    }
-                    if (tpl != null && enableSemanticExport) {
-                        val (q, dets) = FrameSemanticAnalyzer.analyzeBitmap(bmp, orbEngine, onnxEngine, includeSemanticBoxes = true)
-                        semanticRecords += SemanticKeyframeRecord(
-                            landmarkId = tpl.id,
-                            sequenceIndex = index,
-                            videoSeconds = entry.videoSeconds,
-                            command = cmd.wireName,
-                            directionZh = cmd.labelZh,
-                            purposeNote = entry.landmarkNote.trim(),
-                            quality = q,
-                            detections = dets
-                        )
-                    }
-                    bmp.recycle()
-                    if (tpl != null) keyframes += tpl.copy(dlFeatures = dl)
-                }
-            }
-        } finally {
-            runCatching { retriever.release() }
-        }
-
-        require(keyframes.isNotEmpty()) { "未能从视频抽取有效 ORB 特征点，请确认视频可读且画面纹理清晰" }
-
-        val semanticFilePath = if (enableSemanticExport && (semanticRecords.isNotEmpty() || voiceMemos.isNotEmpty())) {
-            val semanticDir = File(routesDir, "semantic").apply { mkdirs() }
-            val semanticFile = File(semanticDir, "${packId}_semantic_det.json")
-            val semanticJson = FrameSemanticAnalyzer.buildSemanticDatasetJson(
-                packId = packId,
-                routeId = routeId,
-                displayName = cleanName,
-                approach = safeApproach,
-                lighting = safeLighting,
-                purposeNote = sorted.firstOrNull()?.landmarkNote.orEmpty(),
-                records = semanticRecords,
-                voiceMemos = voiceMemos
-            )
-            writeTextAtomic(semanticFile, semanticJson)
-            semanticFile.absolutePath
-        } else {
-            existingPack?.semanticJsonPath.orEmpty()
-        }
-
-        val resolvedVideoPath = videoPathHint.ifBlank { videoUri.toString() }
-        val normalizedLabels = sorted.map { entry ->
-            entry.copy(
-                routeId = routeId,
-                lens = lens.wireName,
-                approach = safeApproach
-            )
-        }
-        val pack = OrbRoutePack(
-            packId = packId,
-            routeId = routeId,
-            displayName = cleanName,
-            routeVersion = "v1.1-orb-dataset",
-            approach = safeApproach,
-            lighting = safeLighting,
-            lens = lens,
-            calibration = calibration,
-            enabled = existingPack?.enabled ?: true,
-            allowGarageInherit = allowGarageInherit,
-            fence = fence,
-            indoorFence = existingPack?.indoorFence ?: IndoorBeaconFence(),
-            keyframes = keyframes,
-            videoPath = resolvedVideoPath,
-            labels = normalizedLabels,
-            createdAtMs = existingPack?.createdAtMs ?: System.currentTimeMillis(),
-            semanticJsonPath = semanticFilePath,
-            excludedReferenceSignals = excludedReferenceSignals ?: existingPack?.excludedReferenceSignals.orEmpty(),
-            routeReferenceSignals = routeReferenceSignals ?: existingPack?.routeReferenceSignals
-        )
-        savePack(pack)
-        pack
-    }
-
     fun updateDatasetMetadata(
         packId: String,
         newName: String,
@@ -556,47 +415,6 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         )
         savePack(updated)
         return updated
-    }
-
-    fun buildAndSaveFromVideo(
-        context: Context,
-        orbEngine: OrbFeatureEngine,
-        videoUri: Uri,
-        labels: List<LabelEntry>,
-        fence: GeoFence,
-        allowGarageInherit: Boolean,
-        indoorFence: IndoorBeaconFence = IndoorBeaconFence(),
-        lighting: String = "白天"
-    ): Result<OrbRoutePack> {
-        val first = labels.firstOrNull()
-        val routeId = first?.routeId ?: "custom_route"
-        val approach = first?.approach ?: "默认来向"
-        val lens = LensType.fromWireName(first?.lens ?: "1x")
-        val res = saveDatasetFromVideo(
-            context = context,
-            orbEngine = orbEngine,
-            existingPackId = buildPackId(routeId, approach, lens, lighting),
-            datasetName = "$routeId · $approach ($lighting)",
-            videoUri = videoUri,
-            videoPathHint = videoUri.toString(),
-            labels = labels,
-            fence = fence,
-            allowGarageInherit = allowGarageInherit,
-            approach = approach,
-            lighting = lighting,
-            lens = lens
-        )
-        res.getOrNull()?.let { pack ->
-            if (!indoorFence.isEmpty()) {
-                savePack(pack.copy(indoorFence = indoorFence))
-            }
-            val scene = loadAllScenes().firstOrNull { it.sceneId == pack.routeId }
-                ?: createOrUpdateScene(pack.routeId, pack.routeId)
-            if (pack.packId !in scene.datasetIds) {
-                setSceneDatasets(scene.sceneId, scene.datasetIds + pack.packId)
-            }
-        }
-        return res
     }
 
     fun enrichPackWithDlFeatures(
@@ -620,20 +438,20 @@ class RoutePackStore internal constructor(private val routesDir: File) {
         try {
             retriever.setDataSource(context, uri)
             val hasAutoEntry = pack.keyframes.any { it.id.endsWith("_entry_0") }
-            val firstSec = sortedLabels.firstOrNull()?.videoSeconds ?: 0.0
+            val timeline = if (pack.keyframes.size == sortedLabels.size) sortedLabels else CalibrationPlan.frames(sortedLabels)
             pack.keyframes.forEachIndexed { idx, kf ->
-                val sec = when {
-                    hasAutoEntry && idx == 0 -> (firstSec - 2.0).coerceAtLeast(0.2)
-                    hasAutoEntry -> sortedLabels.getOrNull(idx - 1)?.videoSeconds ?: firstSec
-                    else -> sortedLabels.getOrNull(idx)?.videoSeconds ?: firstSec
-                }
+                val sec = kf.videoSeconds ?: when {
+                    hasAutoEntry && idx == 0 -> ((sortedLabels.firstOrNull()?.videoSeconds ?: 0.0) - 2.0).coerceAtLeast(0.2)
+                    hasAutoEntry -> sortedLabels.getOrNull(idx - 1)?.videoSeconds
+                    timeline.size == pack.keyframes.size -> timeline[idx].videoSeconds
+                    else -> null
+                } ?: error("旧路线关键帧与时间轴不一致，请重新标定")
                 val bmp = retriever.getFrameAtTime(
                     (sec * 1_000_000.0).toLong(),
                     MediaMetadataRetriever.OPTION_CLOSEST
                 )
                 if (bmp != null) {
-                    val dl = onnxEngine.extractKeyframeFeatures(bmp)
-                    bmp.recycle()
+                    val dl = try { onnxEngine.extractKeyframeFeatures(bmp) } finally { bmp.recycle() }
                     updatedKeyframes += kf.copy(dlFeatures = dl)
                 } else {
                     updatedKeyframes += kf
@@ -657,6 +475,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             kf.keypointsXY.forEach { xyArr.put(it.toDouble()) }
             kfArray.put(JSONObject().apply {
                 put("id", kf.id)
+                put("note", kf.note)
+                kf.videoSeconds?.let { put("video_seconds", it) }
                 put("sequence_index", kf.sequenceIndex)
                 put("keypoints_xy", xyArr)
                 put("descriptor_rows", kf.descriptorRows)
@@ -692,6 +512,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             put("approach", pack.approach)
             put("lighting", pack.lighting)
             put("lens", pack.lens.wireName)
+            put("route_group_id", pack.routeGroupId)
+            put("route_name", pack.routeName)
             pack.calibration?.let { put(CameraCalibration.KEY, it.toJson()) }
             put("enabled", pack.enabled)
             put("allow_garage_inherit", pack.allowGarageInherit)
@@ -821,6 +643,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             }
             keyframes += OrbKeyframeTemplate(
                 id = k.getString("id"),
+                note = k.optString("note", k.getString("id")),
+                videoSeconds = k.optDouble("video_seconds").takeIf { it.isFinite() && it >= 0 },
                 sequenceIndex = k.getInt("sequence_index"),
                 keypointsXY = xy,
                 descriptorRows = k.getInt("descriptor_rows"),
@@ -846,6 +670,8 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             approach = approach,
             lighting = lighting,
             lens = lens,
+            routeGroupId = obj.optString("route_group_id").ifBlank { packId },
+            routeName = obj.optString("route_name").ifBlank { obj.optString("display_name", routeId) },
             calibration = CameraCalibration.read(obj)?.also { require(it.lens == lens) },
             enabled = obj.optBoolean("enabled", true),
             allowGarageInherit = obj.optBoolean("allow_garage_inherit", false),
@@ -943,7 +769,7 @@ class RoutePackStore internal constructor(private val routesDir: File) {
             return "${safeRoute}__${keyHash}__${safeLens}"
         }
 
-        private fun shortSha256Hex(input: String): String {
+        internal fun shortSha256Hex(input: String): String {
             val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
             return bytes.take(4).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         }
