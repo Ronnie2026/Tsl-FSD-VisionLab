@@ -464,7 +464,7 @@ private fun RouteVideoReview(
         onDismissRequest = onExit,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF0C1420)).safeDrawingPadding().padding(horizontal = 12.dp)) {
+        Column(Modifier.fillMaxSize().background(com.tsl.fsd.visionlab.ui.theme.VideoPanel).safeDrawingPadding().padding(horizontal = 12.dp)) {
             if (!landscape) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onExit) { Text("返回") }

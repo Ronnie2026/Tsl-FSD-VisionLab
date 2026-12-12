@@ -1,6 +1,17 @@
 package com.tsl.fsd.visionlab.ui
 
 import android.widget.Toast
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import com.tsl.fsd.visionlab.ui.theme.AppTheme
+import com.tsl.fsd.visionlab.ui.theme.LocalAppTheme
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.tsl.fsd.visionlab.engine.OnnxModelKind
@@ -65,7 +76,7 @@ import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GatewayScreen(container: AppContainer) {
+fun GatewayScreen(container: AppContainer, onThemeChange: (AppTheme) -> Unit) {
     val context = LocalContext.current
     val cfg by container.gatewayConfig.collectAsState()
     val selfCheckResults by container.selfCheckResults.collectAsState()
@@ -89,15 +100,9 @@ fun GatewayScreen(container: AppContainer) {
     }
 
     var advanced by remember { mutableStateOf(false) }
-    var expandActivationDetails by remember { mutableStateOf(false) }
     var expandAdvancedDlModels by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
     val crashCount = remember(showLogDialog) { AppLogManager.crashLogCount() }
-
-    val allActivationEnabled = cfg.gpsFenceActivationVoiceEnabled &&
-        cfg.garageInheritActivationVoiceEnabled &&
-        cfg.visualActivationVoiceEnabled &&
-        cfg.indoorBeaconActivationVoiceEnabled
 
     Column(
         modifier = Modifier
@@ -108,13 +113,15 @@ fun GatewayScreen(container: AppContainer) {
     ) {
         Text("设置", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
 
+        ThemePicker(onThemeChange)
+
         Card(
             colors = CardDefaults.cardColors(containerColor = CardDark),
             border = BorderStroke(1.dp, BorderLine),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("语音提醒", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text("声音提醒", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -137,55 +144,21 @@ fun GatewayScreen(container: AppContainer) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("激活语音提醒", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("进入围栏、地库或锁定场景时提醒", color = TextSecondary, fontSize = 11.sp)
+                        Text("场景提醒", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("视觉命中时响一声，有定位或信标辅助时响两声", color = TextSecondary, fontSize = 11.sp)
                     }
-                    Switch(
-                        checked = allActivationEnabled,
-                        onCheckedChange = { on ->
-                            container.dispatcher.updateConfig {
-                                it.copy(
-                                    gpsFenceActivationVoiceEnabled = on,
-                                    garageInheritActivationVoiceEnabled = on,
-                                    visualActivationVoiceEnabled = on,
-                                    indoorBeaconActivationVoiceEnabled = on
-                                )
-                            }
-                        }
-                    )
+                    Switch(checked = cfg.sceneChimeEnabled, onCheckedChange = { enabled ->
+                        container.dispatcher.updateConfig { it.copy(sceneChimeEnabled = enabled) }
+                    })
                 }
-
-                Text(
-                    text = if (expandActivationDetails) "▾ 收起激活语音明细" else "▸ 设置激活语音与试听",
-                    color = AccentCyan,
-                    fontSize = 12.sp,
-                    modifier = Modifier.clickable { expandActivationDetails = !expandActivationDetails }
-                )
-
-                if (expandActivationDetails) {
-                    ActivationToggleRow(
-                        title = "GPS 电子围栏激活",
-                        checked = cfg.gpsFenceActivationVoiceEnabled,
-                        onPreview = { container.dispatcher.speakActivationNotice("TEST", "已进入视觉导航区域，开始识别") }
-                    ) { on ->
-                        container.dispatcher.updateConfig { it.copy(gpsFenceActivationVoiceEnabled = on) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { container.chimes.play(com.tsl.fsd.visionlab.engine.SceneChime.VISUAL) }) {
+                        Text("试听 · 纯视觉", fontSize = 12.sp)
                     }
-                    ActivationToggleRow(
-                        title = "地库无信号视觉续接",
-                        checked = cfg.garageInheritActivationVoiceEnabled,
-                        onPreview = { container.dispatcher.speakActivationNotice("TEST", "已进入地库，切换视觉续接") }
-                    ) { on ->
-                        container.dispatcher.updateConfig { it.copy(garageInheritActivationVoiceEnabled = on) }
-                    }
-                    ActivationToggleRow(
-                        title = "纯视觉场景锁定",
-                        checked = cfg.visualActivationVoiceEnabled,
-                        onPreview = { container.dispatcher.speakActivationNotice("TEST", "已视觉锁定场景，南向北") }
-                    ) { on ->
-                        container.dispatcher.updateConfig { it.copy(visualActivationVoiceEnabled = on) }
+                    OutlinedButton(onClick = { container.chimes.play(com.tsl.fsd.visionlab.engine.SceneChime.ASSISTED) }) {
+                        Text("试听 · 传感器＋视觉", fontSize = 12.sp)
                     }
                 }
-
             }
         }
         TextButton(onClick = { advanced = !advanced }) {
@@ -529,24 +502,34 @@ private fun LogViewerDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ActivationToggleRow(
-    title: String,
-    checked: Boolean,
-    onPreview: () -> Unit,
-    onToggle: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+private fun ThemePicker(onThemeChange: (AppTheme) -> Unit) {
+    val current = LocalAppTheme.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardDark),
+        border = BorderStroke(1.dp, BorderLine),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Text(title, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        OutlinedButton(
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            onClick = onPreview
-        ) {
-            Text("试听", fontSize = 11.sp, maxLines = 1, softWrap = false)
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("主题色", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppTheme.entries.forEach { theme ->
+                    val selected = current == theme
+                    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+                    val ink = if (selected) colors.onPrimary else TextSecondary
+                    Row(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) AccentCyan else CardElevated)
+                            .selectable(selected, role = Role.RadioButton) { onThemeChange(theme) }
+                            .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                    ) {
+                        Icon(if (theme == AppTheme.NIGHT) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                            contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+                        Text(theme.title, color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
-        Switch(checked = checked, onCheckedChange = onToggle)
     }
 }

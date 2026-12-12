@@ -41,7 +41,7 @@ object HelpGuideContent {
         HelpSection(
             title = "设置",
             bullets = listOf(
-                "选择默认识别策略并设置语音。在「模型管理与诊断」中可以查看或导出日志。"
+                "可切换暗夜精灵和皎白月光。场景提醒与转向语音可单独开关。纯视觉命中响一声，定位或信标辅助命中响两声。在「模型管理与诊断」中可以查看或导出日志。"
             )
         ),
         HelpSection(

@@ -151,10 +151,8 @@ class AppContainer(context: Context) {
     val lastEsp32Hex = dispatcher.lastEsp32Hex
     val wsState = dispatcher.wsState
 
-    private val voiceLock = Any()
-    private var lastGeoStateForVoice: GeoState = GeoState.OUT_OF_FENCE
-    private var lastVisualLockedRouteKey: String? = null
-    private var lastActivationVoiceAtMs: Long = 0L
+    private val sceneAlerts = com.tsl.fsd.visionlab.engine.SceneAlerts()
+    internal val chimes = com.tsl.fsd.visionlab.gateway.SceneChimePlayer()
 
     @Volatile private var activeCamera: CameraCalibration? = null
     var lastBoundCamera: CameraCalibration? = null
@@ -164,6 +162,7 @@ class AppContainer(context: Context) {
     fun bindRecognitionCamera(camera: CameraCalibration?) {
         generation.incrementAndGet()
         recognition.reset()
+        sceneAlerts.reset()
         hybridEngine.clearObservations()
         activeCamera = null
         stateMachine.resetSession()
@@ -187,6 +186,7 @@ class AppContainer(context: Context) {
         stateMachine.resetSession()
         hybridEngine.clearObservations()
         recognition.reset()
+        sceneAlerts.reset()
         _decision.value = DecisionOutput(suppressReason = if (enabled) "正在确认路线" else "已暂停")
         _detectionEnabled.value = enabled
         AppLogManager.i("AppContainer", if (enabled) "开启实时视频检测" else "暂停实时视频检测")
@@ -201,12 +201,9 @@ class AppContainer(context: Context) {
     fun setIndoorVisualTestMode(enabled: Boolean) {
         generation.incrementAndGet()
         recognition.reset()
+        sceneAlerts.reset()
         _indoorVisualTestMode.value = enabled
         stateMachine.resetSession()
-        lastVisualLockedRouteKey = null
-        if (enabled && gatewayConfig.value.visualActivationVoiceEnabled) {
-            dispatcher.speakActivationNotice("VISUAL_MODE", "已开启纯视觉场景识别")
-        }
     }
 
     fun createScene(name: String): SceneRecord {
@@ -551,7 +548,7 @@ class AppContainer(context: Context) {
                     geoState = if (gpsEffectiveValid) GeoState.OUT_OF_FENCE else GeoState.GPS_LOST_UNVERIFIED,
                     suppressReason = if (gpsEffectiveValid) "out_of_fence" else "gps_lost_unverified"
                 )
-                updateDecisionAndNotifyActivation(out, now)
+                _decision.value = out
                 _visualHit.value = null
                 _lastOrbStats.value = "OpenCV ORB | 等待接近已录制场景"
                 return
@@ -665,7 +662,14 @@ class AppContainer(context: Context) {
             )
             val accepted = out.command == CommandType.NONE || recognition.consume(matchedItem, detail?.bestSequenceIndex ?: -1)
             val effective = if (accepted) out else out.copy(command = CommandType.NONE, suppressReason = "already_announced")
-            updateDecisionAndNotifyActivation(effective, now)
+            _decision.value = effective
+            if (gatewayConfig.value.sceneChimeEnabled) {
+                sceneAlerts.onMatch(
+                    matchedItem.scene.sceneId, effective,
+                    pureVisual = _indoorVisualTestMode.value,
+                    nowMs = android.os.SystemClock.elapsedRealtime()
+                )?.let(chimes::play)
+            }
             _visualHit.value = VisualHit(
                 region = detail?.hitRegion,
                 landmarkId = detail?.bestLandmarkId,
@@ -726,67 +730,6 @@ class AppContainer(context: Context) {
         return lastReferenceScan
     }
 
-    private fun updateDecisionAndNotifyActivation(newOut: DecisionOutput, nowMs: Long) {
-        val cfg = gatewayConfig.value
-        var noticeToSpeak: Pair<String, String>? = null
-        synchronized(voiceLock) {
-            val prevGeo = lastGeoStateForVoice
-            lastGeoStateForVoice = newOut.geoState
-            _decision.value = newOut
-
-            val routeKey = if (newOut.landmarkId != null) "${newOut.routeId}:${newOut.approach}" else null
-            val canSpeakNow = (nowMs - lastActivationVoiceAtMs) >= 6_000L
-
-            // 若本帧直接触发转向播报（LEFT/RIGHT/STRAIGHT），优先播报转向本身，不打断语音
-            if (newOut.command != CommandType.NONE) {
-                if (routeKey != null) lastVisualLockedRouteKey = routeKey
-                return
-            }
-
-            if (!canSpeakNow) {
-                if (routeKey != null) lastVisualLockedRouteKey = routeKey
-                return
-            }
-
-            when {
-                prevGeo != GeoState.IN_FENCE &&
-                    newOut.geoState == GeoState.IN_FENCE &&
-                    !_indoorVisualTestMode.value -> {
-                    AppLogManager.i("AppContainer", "激活切换: GPS_FENCE -> ${newOut.routeId}")
-                    if (cfg.gpsFenceActivationVoiceEnabled) {
-                        lastActivationVoiceAtMs = nowMs
-                        noticeToSpeak = "GPS_FENCE" to "已进入视觉导航区域，开始识别"
-                    }
-                }
-                prevGeo != GeoState.GARAGE_INHERITED &&
-                    newOut.geoState == GeoState.GARAGE_INHERITED -> {
-                    AppLogManager.i("AppContainer", "激活切换: GARAGE_INHERIT -> ${newOut.routeId}")
-                    if (cfg.garageInheritActivationVoiceEnabled) {
-                        lastActivationVoiceAtMs = nowMs
-                        noticeToSpeak = "GARAGE_INHERIT" to "已进入地库，切换视觉续接"
-                    }
-                }
-                prevGeo != GeoState.INDOOR_BEACON_FENCE &&
-                    newOut.geoState == GeoState.INDOOR_BEACON_FENCE -> {
-                    AppLogManager.i("AppContainer", "激活切换: INDOOR_BEACON -> ${newOut.routeId}")
-                    if (cfg.indoorBeaconActivationVoiceEnabled) {
-                        lastActivationVoiceAtMs = nowMs
-                        noticeToSpeak = "INDOOR_BEACON" to "已通过室内信标激活视觉导航"
-                    }
-                }
-                routeKey != null && routeKey != lastVisualLockedRouteKey -> {
-                    lastVisualLockedRouteKey = routeKey
-                    AppLogManager.i("AppContainer", "视觉锁定场景: ${newOut.routeId} (${newOut.approach})")
-                    if (cfg.visualActivationVoiceEnabled) {
-                        lastActivationVoiceAtMs = nowMs
-                        noticeToSpeak = "VISUAL_LOCK" to "已视觉锁定场景，${newOut.approach}"
-                    }
-                }
-            }
-        }
-        noticeToSpeak?.let { (cat, msg) -> dispatcher.speakActivationNotice(cat, msg) }
-    }
-
     fun runSelfCheck() {
         _selfCheckResults.value = VisionStateMachine.runAcceptanceSelfCheck()
     }
@@ -797,6 +740,7 @@ class AppContainer(context: Context) {
         ioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         locationTracker.stop()
         indoorBeaconScanner.stop()
+        chimes.release()
         dispatcher.release()
         onnxModelManager.release()
     }

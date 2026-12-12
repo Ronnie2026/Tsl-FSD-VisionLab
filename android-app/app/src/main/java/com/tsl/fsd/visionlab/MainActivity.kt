@@ -72,6 +72,10 @@ import com.tsl.fsd.visionlab.recorder.SceneRecord
 import com.tsl.fsd.visionlab.recorder.OrbRoutePack
 import com.tsl.fsd.visionlab.ui.theme.AccentCyan
 import com.tsl.fsd.visionlab.ui.theme.BgDark
+import com.tsl.fsd.visionlab.ui.theme.AppTheme
+import com.tsl.fsd.visionlab.ui.theme.Moonlight
+import androidx.compose.runtime.LaunchedEffect
+import androidx.core.view.WindowCompat
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
 import com.tsl.fsd.visionlab.ui.theme.VisionLabTheme
@@ -90,9 +94,20 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         appContainer = AppContainer(applicationContext)
+        val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
-            VisionLabTheme {
-                VisionLabApp(appContainer)
+            var theme by remember { mutableStateOf(AppTheme.fromKey(appearance.getString("theme", null))) }
+            LaunchedEffect(theme) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = theme == AppTheme.MOON
+                    isAppearanceLightNavigationBars = theme == AppTheme.MOON
+                }
+            }
+            VisionLabTheme(theme) {
+                VisionLabApp(appContainer) { selected ->
+                    theme = selected
+                    appearance.edit().putString("theme", selected.key).apply()
+                }
             }
         }
     }
@@ -106,7 +121,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun VisionLabApp(container: AppContainer) {
+private fun VisionLabApp(container: AppContainer, onThemeChange: (AppTheme) -> Unit) {
     val tabs = remember {
         listOf(
             NavTab("识别", Icons.Outlined.Videocam),
@@ -121,7 +136,9 @@ private fun VisionLabApp(container: AppContainer) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF17243B), BgDark, Color(0xFF101C2F))))
+            .background(Brush.verticalGradient(if (Moonlight)
+                listOf(Color(0xFFE5EFFC), BgDark, Color(0xFFEAF0FA))
+                else listOf(Color(0xFF17243B), BgDark, Color(0xFF101C2F))))
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         containerColor = Color.Transparent,
         topBar = {
@@ -154,7 +171,7 @@ private fun VisionLabApp(container: AppContainer) {
             when (currentTab) {
                 0 -> DriveScreen(container = container, onNavigateToScenes = { currentTab = 1 })
                 1 -> RoutesWorkspace(container)
-                else -> GatewayScreen(container)
+                else -> GatewayScreen(container, onThemeChange)
             }
         }
     }

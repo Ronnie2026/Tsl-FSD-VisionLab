@@ -78,10 +78,8 @@ class CommandDispatcher(context: Context) {
             externalDispatchEnabled = false, // 1.0 trial is local HUD and speech only
             dryRun = prefs.getBoolean("dry_run", defaults.dryRun),
             ttsEnabled = prefs.getBoolean("tts_enabled", defaults.ttsEnabled),
-            gpsFenceActivationVoiceEnabled = prefs.getBoolean("voice_gps", defaults.gpsFenceActivationVoiceEnabled),
-            garageInheritActivationVoiceEnabled = prefs.getBoolean("voice_garage", defaults.garageInheritActivationVoiceEnabled),
-            visualActivationVoiceEnabled = prefs.getBoolean("voice_visual", defaults.visualActivationVoiceEnabled),
-            indoorBeaconActivationVoiceEnabled = prefs.getBoolean("voice_beacon", defaults.indoorBeaconActivationVoiceEnabled),
+            sceneChimeEnabled = prefs.getBoolean("scene_chime",
+                prefs.getBoolean("voice_visual", defaults.sceneChimeEnabled)),
             webhookEnabled = prefs.getBoolean("webhook_enabled", defaults.webhookEnabled),
             webhookUrl = prefs.getString("webhook_url", defaults.webhookUrl) ?: defaults.webhookUrl,
             webSocketEnabled = prefs.getBoolean("ws_enabled", defaults.webSocketEnabled),
@@ -102,10 +100,7 @@ class CommandDispatcher(context: Context) {
             .putBoolean("external_dispatch", cfg.externalDispatchEnabled)
             .putBoolean("dry_run", cfg.dryRun)
             .putBoolean("tts_enabled", cfg.ttsEnabled)
-            .putBoolean("voice_gps", cfg.gpsFenceActivationVoiceEnabled)
-            .putBoolean("voice_garage", cfg.garageInheritActivationVoiceEnabled)
-            .putBoolean("voice_visual", cfg.visualActivationVoiceEnabled)
-            .putBoolean("voice_beacon", cfg.indoorBeaconActivationVoiceEnabled)
+            .putBoolean("scene_chime", cfg.sceneChimeEnabled)
             .putBoolean("webhook_enabled", cfg.webhookEnabled)
             .putString("webhook_url", cfg.webhookUrl)
             .putBoolean("ws_enabled", cfg.webSocketEnabled)
@@ -154,22 +149,6 @@ class CommandDispatcher(context: Context) {
         webSocket?.close(1000, "user_disconnect")
         webSocket = null
         _wsState.value = "未连接"
-    }
-
-    fun speakActivationNotice(category: String, text: String) {
-        val cfg = _config.value
-        val seq = seqCounter.incrementAndGet()
-        val now = System.currentTimeMillis()
-        if (!cfg.ttsEnabled) {
-            appendLog(seq, now, "ACTIVATE-TTS", CommandType.NONE, cfg.dryRun, "MUTED", "$category: $text")
-            return
-        }
-        if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "act_$seq")
-            appendLog(seq, now, "ACTIVATE-TTS", CommandType.NONE, cfg.dryRun, "OK", "$category -> $text")
-        } else {
-            appendLog(seq, now, "ACTIVATE-TTS", CommandType.NONE, cfg.dryRun, "SKIP", "TTS 引擎未就绪 ($text)")
-        }
     }
 
     fun verifyVoiceCommand(cmd: CommandType): NavigationCommandEvent {

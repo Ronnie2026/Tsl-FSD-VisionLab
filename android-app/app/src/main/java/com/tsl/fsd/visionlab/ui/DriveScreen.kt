@@ -113,7 +113,9 @@ import com.tsl.fsd.visionlab.ui.theme.BorderLine
 import com.tsl.fsd.visionlab.ui.theme.CardDark
 import com.tsl.fsd.visionlab.ui.theme.TextPrimary
 import com.tsl.fsd.visionlab.ui.theme.TextSecondary
-import com.tsl.fsd.visionlab.ui.theme.WarnAmber
+import com.tsl.fsd.visionlab.ui.theme.HudAmber
+import com.tsl.fsd.visionlab.ui.theme.HudBlue
+import com.tsl.fsd.visionlab.ui.theme.Moonlight
 import com.tsl.fsd.visionlab.ui.theme.glassSurface
 import java.util.concurrent.Executors
 
@@ -336,7 +338,7 @@ fun DriveScreen(
                 modifier = modifier
                     .clip(RoundedCornerShape(28.dp))
                     .background(
-                        Brush.radialGradient(listOf(Color(0xFF263D5D), Color(0xFF131E30), Color(0xFF0E1726)))
+                        Brush.radialGradient(if (Moonlight) listOf(Color.White, Color(0xFFE1EBF9)) else listOf(Color(0xFF263D5D), Color(0xFF131E30), Color(0xFF0E1726)))
                     )
                     .border(1.dp, Color(0x36B0CDFF), RoundedCornerShape(28.dp))
             ) {
@@ -466,7 +468,7 @@ fun DriveScreen(
                                 modifier = Modifier.height(20.dp),
                                 contentPadding = PaddingValues(horizontal = 4.dp)
                             ) {
-                                Text("去录制", fontSize = 10.sp, color = AccentCyan)
+                                Text("去录制", fontSize = 10.sp, color = HudBlue)
                             }
                         }
                     }
@@ -522,7 +524,9 @@ fun DriveScreen(
                             }
                         }
                         if (lensStatus.isNotEmpty()) {
-                            Text(lensStatus, color = TextSecondary, fontSize = 10.sp, maxLines = 1)
+                            Text(lensStatus, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                                modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                         val hit = visualHit
                         if (observeBoxes && hit?.landmarkId != null) {
@@ -532,7 +536,7 @@ fun DriveScreen(
                                 } else {
                                     "命中 ${hit.landmarkId} · ${hit.matchedBy}（全局相似度，无局部框）"
                                 },
-                                color = WarnAmber,
+                                color = HudAmber,
                                 fontSize = 10.sp,
                                 maxLines = 2,
                                 textAlign = TextAlign.End
@@ -544,8 +548,8 @@ fun DriveScreen(
                 // 大号通栏高对比度转向 HUD 横幅
                 if (decision.command != CommandType.NONE) {
                     val (hudBg, hudBorder, cmdIcon) = when (decision.command) {
-                        CommandType.LEFT_TURN -> Triple(Color(0xF0063834), AccentCyan, Icons.AutoMirrored.Filled.ArrowBack)
-                        CommandType.RIGHT_TURN -> Triple(Color(0xF03A2906), WarnAmber, Icons.AutoMirrored.Filled.ArrowForward)
+                        CommandType.LEFT_TURN -> Triple(Color(0xF0063834), HudBlue, Icons.AutoMirrored.Filled.ArrowBack)
+                        CommandType.RIGHT_TURN -> Triple(Color(0xF03A2906), HudAmber, Icons.AutoMirrored.Filled.ArrowForward)
                         else -> Triple(Color(0xF00A2844), Color(0xFF4FB3FF), Icons.Default.ArrowUpward)
                     }
                     Surface(
@@ -782,7 +786,7 @@ private fun DetectionOverlay(
             val linked = hitId != null && det.confidence >= 0.40f &&
                 (hitId.contains(label) || label.contains(hitId))
             drawRect(
-                color = if (linked) WarnAmber else AccentCyan,
+                color = if (linked) HudAmber else HudBlue,
                 topLeft = Offset(box.left, box.top),
                 size = Size(box.right - box.left, box.bottom - box.top),
                 style = Stroke(width = if (linked) 6f else 3f)
