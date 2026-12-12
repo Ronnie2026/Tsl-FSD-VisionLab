@@ -380,6 +380,14 @@ private fun RouteVideoReview(
     var confirmedFrame by remember(uri) { mutableIntStateOf(-1) }
     var manageSignals by remember { mutableStateOf(false) }
 
+    var markFeedback by remember(uri) { mutableStateOf<String?>(null) }
+    LaunchedEffect(markFeedback) {
+        if (markFeedback != null) {
+            delay(800)
+            markFeedback = null
+        }
+    }
+
     fun applyRate(media: MediaPlayer, speed: Float) {
         val applied = runCatching {
             media.playbackParams = media.playbackParams.setSpeed(speed)
@@ -471,7 +479,10 @@ private fun RouteVideoReview(
                     TextButton(onClick = onExit) { Text("返回") }
                     drawTitle(Modifier.weight(1f).align(Alignment.CenterVertically))
                 }
-                if (onUndo != null) TextButton(onClick = onUndo) { Text("撤销") }
+                TextButton(enabled = onUndo != null, onClick = {
+                    onUndo?.invoke()
+                    markFeedback = "已撤销"
+                }) { Text("撤销") }
                 if (references != null) TextButton(onClick = { pause(); manageSignals = true }) { Text("信标捕获") }
                 TextButton(onClick = {
                     showTargets = !showTargets
@@ -548,6 +559,12 @@ private fun RouteVideoReview(
                             Modifier.align(Alignment.TopStart).padding(6.dp)
                         )
                     }
+                    markFeedback?.let {
+                        Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.72f), MaterialTheme.shapes.small)
+                                .padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
                     error?.let {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(it, color = MaterialTheme.colorScheme.error)
@@ -569,9 +586,10 @@ private fun RouteVideoReview(
                                 enabled = duration > 0,
                                 onClick = {
                                     val time = if (playing) view?.currentPosition ?: position else position
-                                    pause()
-                                    position = time
+                                    // Read the player clock directly without interrupting playback or a paused seek.
                                     onMark(command, time.toLong())
+                                    val label = if (command == CommandType.NONE) "地标" else command.labelZh
+                                    markFeedback = "✓ $label · %.2f 秒".format(time / 1000.0)
                                 },
                                 modifier = buttonModifier,
                                 contentPadding = PaddingValues(horizontal = 6.dp)
