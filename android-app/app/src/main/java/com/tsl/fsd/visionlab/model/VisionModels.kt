@@ -281,6 +281,8 @@ data class GatewayConfig(
     val dryRun: Boolean = true,
     val ttsEnabled: Boolean = true,
     val sceneChimeEnabled: Boolean = true,
+    val assistWifi: Boolean = false,
+    val assistBle: Boolean = false,
     val webhookEnabled: Boolean = false,
     val webhookUrl: String = "http://192.168.1.100:8080/api/vision-command",
     val webSocketEnabled: Boolean = false,

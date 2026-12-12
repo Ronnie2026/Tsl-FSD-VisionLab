@@ -5,9 +5,8 @@ import android.os.PowerManager
 /** A thermal ceiling is temporary and never overwrites the user's scene preferences. */
 internal class InferenceBudget(private val severe: Boolean = false, moderate: Boolean = false) {
     companion object {
-        @androidx.annotation.RequiresApi(29)
-        fun current(power: PowerManager): InferenceBudget {
-            val heat = power.currentThermalStatus
+        fun fromHeat(heat: Int?): InferenceBudget {
+            if (android.os.Build.VERSION.SDK_INT < 29 || heat == null) return InferenceBudget()
             return InferenceBudget(heat >= PowerManager.THERMAL_STATUS_SEVERE,
                 heat >= PowerManager.THERMAL_STATUS_MODERATE)
         }

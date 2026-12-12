@@ -1,6 +1,12 @@
 package com.tsl.fsd.visionlab
 
-import com.tsl.fsd.visionlab.engine.OrbKeyframeTemplate
+import com.tsl.fsd.visionlab.engine.*
+import com.tsl.fsd.visionlab.logging.*
+import com.tsl.fsd.visionlab.recorder.SceneRecord
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipInputStream
 import com.tsl.fsd.visionlab.camera.CameraCalibration
 import com.tsl.fsd.visionlab.model.BeaconType
 import com.tsl.fsd.visionlab.model.CommandType
@@ -197,5 +203,74 @@ class SceneDatasetBeaconLinkTest {
         assertEquals(listOf("c"), saved.getValue("entry").datasetIds)
         assertEquals(listOf("a"), saved.getValue("home_east").datasetIds)
         assertEquals(420.0, saved.getValue("entry").geoFence!!.radiusMeters, 0.0)
+    }
+
+    @Test fun gpsPrimaryAndIndependentAssistDefaults() {
+        val cfg = com.tsl.fsd.visionlab.model.GatewayConfig()
+        assertFalse(cfg.assistWifi || cfg.assistBle)
+        assertFalse(RecognitionSession.eligible(false,true,true,false,true,true))
+        assertTrue(RecognitionSession.eligible(false,true,true,true,false,false))
+        assertTrue(RecognitionSession.eligible(false,false,true,false,true,false))
+        assertFalse(RecognitionSession.eligible(false,false,true,false,false,false))
+        assertTrue(RecognitionSession.eligible(true,false,true,false,false,false))
+    }
+
+    @Test fun compareExportAndRedact() = runBlocking {
+        val pack = dummyDataset("private-pack","private-name")
+        val scene = SceneRecord("private-scene", "another-name", datasetIds = listOf(pack.packId))
+        val catalog = MatchCatalog(listOf(scene),listOf(pack),null,VisionBackendMode.HYBRID_AUTO)
+        val journal = MatchJournal(tempFolder.newFolder(),"unittest",true)
+        val key = "private-scene::private-pack"
+        val d = HybridMatchDetail(key,14,18,0,0.0,0.0,0.56,"p",0,true,CommandType.LEFT_TURN,2500,"ORB")
+        val h = HybridEngineResult(VisionBackendMode.ORB_ONLY,IlluminationMetrics(),400,key,d,null,0.0,false,emptyList(),42.0,listOf(d))
+        val hit = MatchFrame(1000,640,480,180,true,false,listOf(GateTrace(key,true,false,0.0,true,"ORB_ONLY")),
+            DecisionOutput(command=CommandType.LEFT_TURN,suppressReason=""),h,key,speech="queued")
+        try {
+            journal.log(catalog,hit)
+            journal.log(catalog,hit.copy(time=1234,decision=DecisionOutput(suppressReason="already_announced"),speech=null))
+            journal.endRun()
+            val file = journal.history().single()
+            val report = journal.summary(file)
+            assertEquals(2,report.compared)
+            assertEquals(2,report.hits)
+            assertEquals(1,report.commands)
+            assertEquals(listOf("左转","1","2","1"), report.rows(emptyMap()).single().second[1].subList(1,5))
+            val rows = file.readLines().map(::JSONObject)
+            assertEquals(234L,rows[2].getLong("gap_ms"))
+            assertEquals("queued",rows[1].getString("tts"))
+            val out = ByteArrayOutputStream()
+            journal.export(out,catalog)
+            var entries = 0
+            ZipInputStream(out.toByteArray().inputStream()).use { input ->
+                while (input.nextEntry != null) {
+                    val text = input.readBytes().decodeToString()
+                    for (secret in listOf("private-", "another-name","31.2304","121.4737","sample.mp4","descriptor_b64"))
+                        assertFalse(text.contains(secret))
+                    entries++
+                }
+            }
+            assertEquals(2,entries)
+            file.appendText("{broken")
+            assertEquals(1,journal.summary(file).damaged)
+        } finally { journal.close() }
+    }
+
+    @Test fun journalRotationAndOptOut() = runBlocking {
+        val catalog = MatchCatalog(emptyList(),emptyList(),null,VisionBackendMode.ORB_ONLY)
+        val journal = MatchJournal(tempFolder.newFolder(),"test",true,1,2)
+        val frame = MatchFrame(0,4,3,800,false,false,emptyList(),DecisionOutput(suppressReason="empty_library"))
+        try {
+            repeat(4) { journal.log(catalog,frame.copy(time=it*800L)) }
+            journal.enable(false)
+            val files = journal.history()
+            assertEquals(2,files.size)
+            for(file in files) {
+                assertEquals("baseline",JSONObject(file.readLines().first()).getString("type"))
+                assertEquals(1,journal.summary(file).frames)
+            }
+            journal.clear()
+            journal.log(catalog,frame)
+            assertTrue(journal.history().isEmpty())
+        } finally { journal.close() }
     }
 }

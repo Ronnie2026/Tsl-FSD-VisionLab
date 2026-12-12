@@ -113,6 +113,7 @@ fun GatewayScreen(container: AppContainer, onThemeChange: (AppTheme) -> Unit) {
     ) {
         Text("设置", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 29.sp)
 
+        DiagnosticSettings(container)
         ThemePicker(onThemeChange)
 
         Card(

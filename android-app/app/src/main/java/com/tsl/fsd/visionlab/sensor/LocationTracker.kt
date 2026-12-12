@@ -43,6 +43,9 @@ class LocationTracker(context: Context) {
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            val prior = _snapshot.value
+            if (location.provider != LocationManager.GPS_PROVIDER &&
+                prior.provider == LocationManager.GPS_PROVIDER && prior.isFresh()) return
             _snapshot.value = GpsSnapshot(
                 valid = true,
                 lat = location.latitude,
@@ -58,7 +61,7 @@ class LocationTracker(context: Context) {
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
 
         override fun onProviderDisabled(provider: String) {
-            _snapshot.value = _snapshot.value.copy(valid = false, provider = "disabled")
+            if (_snapshot.value.provider == provider) _snapshot.value = _snapshot.value.copy(valid = false, provider = "disabled")
         }
     }
 

@@ -21,6 +21,13 @@ import com.tsl.fsd.visionlab.engine.VisualHit
 import com.tsl.fsd.visionlab.engine.YoloDetection
 import com.tsl.fsd.visionlab.gateway.CommandDispatcher
 import com.tsl.fsd.visionlab.logging.AppLogManager
+import com.tsl.fsd.visionlab.logging.MatchCatalog
+import com.tsl.fsd.visionlab.logging.MatchJournal
+import com.tsl.fsd.visionlab.logging.MatchFrame
+import com.tsl.fsd.visionlab.logging.GateTrace
+import com.tsl.fsd.visionlab.sensor.IndoorFenceMatchScore
+import com.tsl.fsd.visionlab.engine.HybridEngineResult
+import com.tsl.fsd.visionlab.engine.SequenceProgress
 import com.tsl.fsd.visionlab.model.CommandType
 import com.tsl.fsd.visionlab.model.GatewayConfig
 import com.tsl.fsd.visionlab.model.GeoFence
@@ -151,6 +158,18 @@ class AppContainer(context: Context) {
     val lastEsp32Hex = dispatcher.lastEsp32Hex
     val wsState = dispatcher.wsState
 
+    private val tracePrefs = appContext.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+    internal val journal = MatchJournal(File(appContext.noBackupFilesDir, "match_journal"),
+        BuildConfig.VERSION_NAME, tracePrefs.getBoolean("enabled", true))
+    private var traceCatalog: MatchCatalog? = null
+    internal fun currentCatalog() = MatchCatalog(_scenes.value, _orbRoutePacks.value,
+        activeCamera ?: lastBoundCamera, gatewayConfig.value.visionBackendMode)
+
+    internal fun enableTracing(enabled: Boolean) {
+        tracePrefs.edit().putBoolean("enabled", enabled).apply()
+        journal.enable(enabled)
+    }
+
     private val sceneAlerts = com.tsl.fsd.visionlab.engine.SceneAlerts()
     internal val chimes = com.tsl.fsd.visionlab.gateway.SceneChimePlayer()
 
@@ -161,6 +180,8 @@ class AppContainer(context: Context) {
     @Synchronized
     fun bindRecognitionCamera(camera: CameraCalibration?) {
         generation.incrementAndGet()
+        traceCatalog = null
+        journal.endRun()
         recognition.reset()
         sceneAlerts.reset()
         hybridEngine.clearObservations()
@@ -183,6 +204,8 @@ class AppContainer(context: Context) {
     @Synchronized
     fun setDetectionEnabled(enabled: Boolean) {
         generation.incrementAndGet()
+        traceCatalog = null
+        journal.endRun()
         stateMachine.resetSession()
         hybridEngine.clearObservations()
         recognition.reset()
@@ -200,6 +223,8 @@ class AppContainer(context: Context) {
     @Synchronized
     fun setIndoorVisualTestMode(enabled: Boolean) {
         generation.incrementAndGet()
+        traceCatalog = null
+        journal.endRun()
         recognition.reset()
         sceneAlerts.reset()
         _indoorVisualTestMode.value = enabled
@@ -359,6 +384,7 @@ class AppContainer(context: Context) {
             }.onFailure { err ->
                 AppLogManager.e("AppContainer", "保存标定数据集失败: $datasetName", err)
             }
+            journal.calibration(currentCatalog(), result.isSuccess)
             withContext(Dispatchers.Main) {
                 onComplete(result)
             }
@@ -466,9 +492,10 @@ class AppContainer(context: Context) {
         locationTracker.stop()
     }
 
-    fun startAllSensors() {
+    fun startRecognitionSensors() {
         locationTracker.start()
-        indoorBeaconScanner.start()
+        val cfg = gatewayConfig.value
+        if (cfg.assistWifi || cfg.assistBle) indoorBeaconScanner.start(cfg.assistWifi, cfg.assistBle)
     }
 
     fun recordedCamera(uri: Uri) = if (uri.scheme == "file") {
@@ -489,6 +516,7 @@ class AppContainer(context: Context) {
             return
         }
 
+        val sampledAt = android.os.SystemClock.elapsedRealtime()
         val allPacksById = _orbRoutePacks.value.associateBy { it.packId }
         val groups = _beaconGroups.value
         val activeScenes = _scenes.value.filter { it.enabled }
@@ -496,13 +524,52 @@ class AppContainer(context: Context) {
 
         val sceneBoundCandidates = recognition.candidates(activeScenes, allPacksById, groups, camera)
 
+        fun inGps(item: RecognitionSession.ActiveCandidate) =
+            gpsEffectiveValid && item.effectiveGeoFence.radiusMeters > 0.0 &&
+                VisionStateMachine.haversineDistanceMeters(gps.lat, gps.lon,
+                    item.effectiveGeoFence.centerLat, item.effectiveGeoFence.centerLon
+                ) <= item.effectiveGeoFence.radiusMeters
+
+        fun trace(
+            decision: DecisionOutput, scores: Map<String, IndoorFenceMatchScore> = emptyMap(),
+            eligible: List<RecognitionSession.ActiveCandidate> = emptyList(),
+            result: HybridEngineResult? = null, used: String? = null,
+            previous: String? = null, before: SequenceProgress? = null,
+            chime: String? = null, speech: String? = null, heat: Int? = null
+        ) {
+            if (!journal.enabledState.value || token != generation.get()) return
+            val mode = gatewayConfig.value.visionBackendMode
+            val data = traceCatalog?.takeIf { it.packs === _orbRoutePacks.value &&
+                it.scenes === _scenes.value && it.defaultMode == mode && it.camera == camera }
+                ?: MatchCatalog(_scenes.value, _orbRoutePacks.value, camera, mode).also { traceCatalog = it }
+            val gates = sceneBoundCandidates.map { item ->
+                val score = scores[item.sampleKey]
+                GateTrace(item.sampleKey, inGps(item), score?.matched == true, score?.totalScore ?: 0.0,
+                    eligible.any { it === item }, (item.scene.policy ?: mode).wireName)
+            }
+            journal.log(data, MatchFrame(sampledAt, width, height, frameIntervalMs, gpsEffectiveValid,
+                _indoorVisualTestMode.value, gates, decision, result, used, previous, before,
+                stateMachine.traceProgress(), chime, speech, heat,
+                wifi = gatewayConfig.value.assistWifi && !_indoorVisualTestMode.value,
+                ble = gatewayConfig.value.assistBle && !_indoorVisualTestMode.value,
+                accuracy = gps.accuracyM.takeIf { gpsEffectiveValid },
+                satellite = (gps.provider == "gps").takeIf { gpsEffectiveValid }))
+        }
+
+        val priorKey = stateMachine.currentActiveRouteId()
+        val prior = if (journal.enabledState.value) stateMachine.traceProgress() else null
         if (sceneBoundCandidates.isNotEmpty() && orbEngine.init()) {
             _orbReady.value = true
-            val scanSnap = indoorScanSnapshot.value
-            val referenceScan = if (sceneBoundCandidates.any { !it.pack.routeReferenceSignals.isNullOrEmpty() }) {
+            val cfg = gatewayConfig.value
+            val useBeacons = !_indoorVisualTestMode.value && (cfg.assistWifi || cfg.assistBle)
+            val scanSnap = if (!useBeacons) IndoorScanSnapshot() else indoorScanSnapshot.value.let {
+                it.copy(wifiList = if (cfg.assistWifi) it.wifiList else emptyList(),
+                    bleList = if (cfg.assistBle) it.bleList else emptyList())
+            }
+            val referenceScan = if (useBeacons && sceneBoundCandidates.any { !it.pack.routeReferenceSignals.isNullOrEmpty() }) {
                 referenceScan(scanSnap)
             } else IndoorScanSnapshot()
-            val beaconScores = sceneBoundCandidates.associate { item ->
+            val beaconScores = if (!useBeacons) emptyMap() else sceneBoundCandidates.associate { item ->
                 val key = "${item.scene.sceneId}::${item.pack.packId}"
                 val references = item.pack.routeReferenceSignals
                 val match = if (references == null) {
@@ -522,20 +589,10 @@ class AppContainer(context: Context) {
             val bestScoreHit = beaconScores.values.filter { it.matched }.maxByOrNull { it.totalScore }
             _matchedIndoorBeaconText.value = bestScoreHit?.summary
 
-            val candidateList = when {
-                _indoorVisualTestMode.value -> sceneBoundCandidates
-                else -> sceneBoundCandidates.filter { item ->
-                    val inGps = gpsEffectiveValid && item.effectiveGeoFence.radiusMeters > 0.0 &&
-                        VisionStateMachine.haversineDistanceMeters(
-                            gps.lat,
-                            gps.lon,
-                            item.effectiveGeoFence.centerLat,
-                            item.effectiveGeoFence.centerLon
-                        ) <= item.effectiveGeoFence.radiusMeters
-                    val key = "${item.scene.sceneId}::${item.pack.packId}"
-                    val inBeacon = beaconScores[key]?.matched == true
-                    inGps || inBeacon || (!gpsEffectiveValid && item.pack.allowGarageInherit)
-                }
+            val candidateList = sceneBoundCandidates.filter { item ->
+                RecognitionSession.eligible(_indoorVisualTestMode.value, gpsEffectiveValid,
+                    item.effectiveGeoFence.radiusMeters > 0, inGps(item),
+                    beaconScores[item.sampleKey]?.matched == true, item.pack.allowGarageInherit)
             }
 
             if (token != generation.get()) return
@@ -551,15 +608,14 @@ class AppContainer(context: Context) {
                     suppressReason = if (gpsEffectiveValid) "out_of_fence" else "gps_lost_unverified"
                 )
                 _decision.value = out
+                trace(out, beaconScores, previous = priorKey, before = prior)
                 _visualHit.value = null
                 _lastOrbStats.value = "OpenCV ORB | 等待接近已录制场景"
                 return
             }
 
-            val cfg = gatewayConfig.value
-            val budget = if (android.os.Build.VERSION.SDK_INT >= 29) {
-                com.tsl.fsd.visionlab.engine.InferenceBudget.current(powerManager)
-            } else com.tsl.fsd.visionlab.engine.InferenceBudget()
+            val heat = if (android.os.Build.VERSION.SDK_INT >= 29) powerManager.currentThermalStatus else null
+            val budget = com.tsl.fsd.visionlab.engine.InferenceBudget.fromHeat(heat)
             val mode = budget.mode(candidateList.maxOf { it.scene.policy ?: cfg.visionBackendMode })
             frameIntervalMs = budget.interval(mode)
             val hybrid = hybridEngine.matchAcrossPacks(
@@ -597,6 +653,8 @@ class AppContainer(context: Context) {
                     suppressReason = "ambiguous_conflict",
                     latencyMs = hybrid.latencyMs
                 )
+                trace(_decision.value, beaconScores, candidateList, hybrid, previous = priorKey,
+                    before = prior, heat = heat)
                 _visualHit.value = null
                 return
             }
@@ -666,12 +724,14 @@ class AppContainer(context: Context) {
             val accepted = out.command == CommandType.NONE || recognition.consume(matchedItem, detail?.bestSequenceIndex ?: -1)
             val effective = if (accepted) out else out.copy(command = CommandType.NONE, suppressReason = "already_announced")
             _decision.value = effective.copy(sceneId = matchedItem.scene.sceneId)
+            var chime: String? = null
+            var speech: String? = null
             if (gatewayConfig.value.sceneChimeEnabled) {
                 sceneAlerts.onMatch(
                     matchedItem.scene.sceneId, effective,
                     pureVisual = _indoorVisualTestMode.value,
                     nowMs = android.os.SystemClock.elapsedRealtime()
-                )?.let(chimes::play)
+                )?.let { chime = it.name; chimes.play(it) }
             }
             _visualHit.value = VisualHit(
                 region = detail?.hitRegion,
@@ -692,9 +752,12 @@ class AppContainer(context: Context) {
                     leadTimeMs = out.leadTimeMs,
                     geoState = out.geoState,
                     landmarkId = out.landmarkId,
-                    latencyMs = out.latencyMs
+                    latencyMs = out.latencyMs,
+                    onSpeechRequest = { speech = it }
                 )
             }
+            trace(effective, beaconScores, candidateList, hybrid, matchedKey, priorKey,
+                prior, chime, speech, heat)
             }
             return
         }
@@ -715,6 +778,14 @@ class AppContainer(context: Context) {
             "已有 ${_orbRoutePacks.value.size} 个路线视角，请检查场景关联、启用状态和镜头"
         }
         _decision.value = DecisionOutput(suppressReason = _lastMatchedPackLabel.value.orEmpty())
+        val blocked = when {
+            allPacksById.isEmpty() -> "empty_library"
+            sceneBoundCandidates.isNotEmpty() -> "orb_unavailable"
+            enabledPacks.isEmpty() -> "no_enabled_view"
+            enabledPacks.any { it.lens == lens } -> "camera_mismatch"
+            else -> "lens_mismatch"
+        }
+        trace(DecisionOutput(suppressReason = blocked), previous = priorKey, before = prior)
         _matchedIndoorBeaconText.value = null
         _yoloDetections.value = emptyList()
         _visualHit.value = null
@@ -743,6 +814,7 @@ class AppContainer(context: Context) {
         ioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         locationTracker.stop()
         indoorBeaconScanner.stop()
+        journal.close()
         chimes.release()
         dispatcher.release()
         onnxModelManager.release()

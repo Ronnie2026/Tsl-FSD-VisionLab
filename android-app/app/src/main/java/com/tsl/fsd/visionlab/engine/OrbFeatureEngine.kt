@@ -34,7 +34,10 @@ data class OrbKeyframeTemplate(
     val leadTimeMs: Int,
     val dlFeatures: DlKeyframeFeatures? = null,
     val note: String = "",
-    val videoSeconds: Double? = null
+    val videoSeconds: Double? = null,
+    val sourceWidth: Int? = null,
+    val sourceHeight: Int? = null,
+    val sourceLuma: Double? = null
 )
 
 data class OrbMatchResult(
@@ -48,7 +51,8 @@ data class OrbMatchResult(
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
     val latencyMs: Double,
-    val hitRegion: NormRegion? = null
+    val hitRegion: NormRegion? = null,
+    val closestIndex: Int = bestSequenceIndex
 )
 
 data class MultiPackMatchInput(
@@ -140,7 +144,10 @@ class OrbFeatureEngine {
                 descriptorBytes = bytes,
                 isTriggerPoint = isTriggerPoint,
                 triggerCommand = triggerCommand,
-                leadTimeMs = leadTimeMs
+                leadTimeMs = leadTimeMs,
+                sourceWidth = srcW,
+                sourceHeight = srcH,
+                sourceLuma = org.opencv.core.Core.mean(targetMat).`val`[0]
             )
         } catch (t: Throwable) {
             AppLogManager.e(TAG, "extractFromBitmap failed", t)
@@ -406,6 +413,7 @@ class OrbFeatureEngine {
                 bestSequenceIndex = -1,
                 goodMatches = bestGood,
                 inliers = bestInliers,
+                closestIndex = bestTpl?.sequenceIndex ?: -1,
                 confidence = confidence,
                 isTriggerPoint = false,
                 triggerCommand = CommandType.NONE,

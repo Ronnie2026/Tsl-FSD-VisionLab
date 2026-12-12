@@ -190,8 +190,8 @@ fun DriveScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    DisposableEffect(hasLocationPerm, detectionEnabled, foreground, indoorMode) {
-        if (hasLocationPerm && detectionEnabled && foreground && !indoorMode) container.startAllSensors()
+    DisposableEffect(hasLocationPerm, detectionEnabled, foreground, indoorMode, gatewayCfg.assistWifi, gatewayCfg.assistBle) {
+        if (hasLocationPerm && detectionEnabled && foreground && !indoorMode) container.startRecognitionSensors()
         onDispose { container.stopSensors() }
     }
 
@@ -393,7 +393,7 @@ fun DriveScreen(
                         Spacer(Modifier.height(14.dp))
                         Text("开启实时取景", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
-                        Text("授权相机、定位与蓝牙", color = TextSecondary, fontSize = 13.sp)
+                        Text(if (gatewayCfg.assistBle) "授权相机、定位与蓝牙" else "授权相机与定位", color = TextSecondary, fontSize = 13.sp)
                         Spacer(Modifier.height(12.dp))
                         Button(onClick = {
                             val perms = mutableListOf(
@@ -401,7 +401,7 @@ fun DriveScreen(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
                                 Manifest.permission.ACCESS_COARSE_LOCATION
                             )
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            if (gatewayCfg.assistBle && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 perms += Manifest.permission.BLUETOOTH_SCAN
                                 perms += Manifest.permission.BLUETOOTH_CONNECT
                             }
@@ -454,6 +454,7 @@ fun DriveScreen(
                                 boundDatasetCount == 0 -> "请先录制路线"
                                 matchedScene != null -> "已识别 · ${matchedScene.name}"
                                 decision.command != CommandType.NONE -> "路线已确认"
+                                decision.suppressReason == "gps_lost_unverified" && !gatewayCfg.assistWifi && !gatewayCfg.assistBle -> "等待 GPS 定位"
                                 else -> recognitionStatus(decision.suppressReason)
                             },
                             color = Color(0xE6FFFFFF),
@@ -760,7 +761,10 @@ private fun DriveDebugPanel(
                 }
                 Text(lastOrbStats, color = TextSecondary, fontSize = 12.sp)
                 Text(
-                    text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | 信标: Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})",
+                    text = "GPS: ${if (gps.isFresh()) "%.5f, %.5f (%.0fm)".format(gps.lat, gps.lon, gps.accuracyM) else "失锁或超期"} | " +
+                        if (gatewayCfg.assistWifi || gatewayCfg.assistBle)
+                            "Wi-Fi ${indoorScan.wifiList.size} · BLE ${indoorScan.bleList.size} (${matchedBeacon ?: "未命中"})"
+                        else "信标辅助已关闭",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )

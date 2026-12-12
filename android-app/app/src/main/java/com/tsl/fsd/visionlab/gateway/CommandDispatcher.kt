@@ -78,6 +78,8 @@ class CommandDispatcher(context: Context) {
             externalDispatchEnabled = false, // 1.0 trial is local HUD and speech only
             dryRun = prefs.getBoolean("dry_run", defaults.dryRun),
             ttsEnabled = prefs.getBoolean("tts_enabled", defaults.ttsEnabled),
+            assistWifi = prefs.getBoolean("assist_wifi", false),
+            assistBle = prefs.getBoolean("assist_ble", false),
             sceneChimeEnabled = prefs.getBoolean("scene_chime",
                 prefs.getBoolean("voice_visual", defaults.sceneChimeEnabled)),
             webhookEnabled = prefs.getBoolean("webhook_enabled", defaults.webhookEnabled),
@@ -100,6 +102,8 @@ class CommandDispatcher(context: Context) {
             .putBoolean("external_dispatch", cfg.externalDispatchEnabled)
             .putBoolean("dry_run", cfg.dryRun)
             .putBoolean("tts_enabled", cfg.ttsEnabled)
+            .putBoolean("assist_wifi", cfg.assistWifi)
+            .putBoolean("assist_ble", cfg.assistBle)
             .putBoolean("scene_chime", cfg.sceneChimeEnabled)
             .putBoolean("webhook_enabled", cfg.webhookEnabled)
             .putString("webhook_url", cfg.webhookUrl)
@@ -202,7 +206,8 @@ class CommandDispatcher(context: Context) {
         leadTimeMs: Int,
         geoState: GeoState? = null,
         landmarkId: String? = null,
-        latencyMs: Double? = null
+        latencyMs: Double? = null,
+        onSpeechRequest: (String) -> Unit = {}
     ): NavigationCommandEvent {
         val cfg = _config.value
         val seq = seqCounter.incrementAndGet()
@@ -228,12 +233,14 @@ class CommandDispatcher(context: Context) {
         // 1. LocalVoiceHudSink
         if (cfg.ttsEnabled && command.ttsText.isNotEmpty()) {
             if (ttsReady) {
-                tts?.speak(command.ttsText, TextToSpeech.QUEUE_FLUSH, null, "cmd_$seq")
+                val result = tts?.speak(command.ttsText, TextToSpeech.QUEUE_FLUSH, null, "cmd_$seq")
+                onSpeechRequest(if (result == TextToSpeech.SUCCESS) "queued" else "rejected")
                 appendLog(seq, now, "TTS", command, cfg.dryRun, "OK", command.ttsText)
             } else {
+                onSpeechRequest("not_ready")
                 appendLog(seq, now, "TTS", command, cfg.dryRun, "SKIP", "TTS 引擎未就绪")
             }
-        }
+        } else onSpeechRequest("muted")
 
         // 2. Esp32PreviewSink (13-byte binary frame preview)
         if (cfg.esp32PreviewEnabled) {

@@ -227,6 +227,10 @@ class VisionStateMachine(
     fun currentActiveRouteId(): String = state.routeId
 
     @Synchronized
+    internal fun traceProgress() = SequenceProgress(state.lastSequenceIndex, state.missedFramesSinceMatch,
+        state.forwardStreak, state.progressed)
+
+    @Synchronized
     fun resetSession() {
         state = ActiveState()
     }
@@ -723,3 +727,6 @@ class VisionStateMachine(
         }
     }
 }
+
+
+internal data class SequenceProgress(val index: Int, val misses: Int, val streak: Int, val progressed: Boolean)

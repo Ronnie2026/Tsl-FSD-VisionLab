@@ -477,6 +477,9 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 put("id", kf.id)
                 put("note", kf.note)
                 kf.videoSeconds?.let { put("video_seconds", it) }
+                kf.sourceWidth?.let { put("source_width", it) }
+                kf.sourceHeight?.let { put("source_height", it) }
+                kf.sourceLuma?.let { put("source_luma", it) }
                 put("sequence_index", kf.sequenceIndex)
                 put("keypoints_xy", xyArr)
                 put("descriptor_rows", kf.descriptorRows)
@@ -645,6 +648,9 @@ class RoutePackStore internal constructor(private val routesDir: File) {
                 id = k.getString("id"),
                 note = k.optString("note", k.getString("id")),
                 videoSeconds = k.optDouble("video_seconds").takeIf { it.isFinite() && it >= 0 },
+                sourceWidth = k.optInt("source_width").takeIf { it > 0 },
+                sourceHeight = k.optInt("source_height").takeIf { it > 0 },
+                sourceLuma = k.optDouble("source_luma").takeIf { it.isFinite() },
                 sequenceIndex = k.getInt("sequence_index"),
                 keypointsXY = xy,
                 descriptorRows = k.getInt("descriptor_rows"),

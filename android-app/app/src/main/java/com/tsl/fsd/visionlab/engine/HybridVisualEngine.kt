@@ -139,6 +139,7 @@ class HybridVisualEngine(
                 secondBestScore = secondScore,
                 ambiguousConflict = conflict,
                 yoloDetections = yoloDetections,
+                comparisons = perPackDetails.map { it.second },
                 latencyMs = totalMs
             )
         } finally {
@@ -157,6 +158,10 @@ class HybridVisualEngine(
         mode: VisionBackendMode
     ): HybridMatchDetail {
         var bestTpl: OrbKeyframeTemplate? = null
+        var maxVpr = Double.NEGATIVE_INFINITY
+        var vprIndex = -1
+        var maxXFeat = -1
+        var xfeatIndex = -1
         var bestScore = 0.0
         var bestVprCos = 0.0
         var bestXFeatInliers = 0
@@ -193,6 +198,16 @@ class HybridVisualEngine(
                 0
             }
 
+            // Track raw peaks even when no template clears a fusion threshold.
+            if (queryVpr != null && dl?.vprEmbedding != null && vprCos > maxVpr) {
+                maxVpr = vprCos
+                vprIndex = tpl.sequenceIndex
+            }
+            if (queryXFeat != null && dl?.xfeatKeypointsXY != null && dl.xfeatDescriptors != null &&
+                dl.xfeatDescRows >= 8 && xfInliers > maxXFeat) {
+                maxXFeat = xfInliers
+                xfeatIndex = tpl.sequenceIndex
+            }
             val yoloBoost = computeYoloKeywordBoost(tpl.note, yoloDetections)
             val eval = fuseTemplateScores(
                 mode = mode,
@@ -234,6 +249,11 @@ class HybridVisualEngine(
             triggerCommand = bestTpl?.triggerCommand ?: CommandType.NONE,
             leadTimeMs = bestTpl?.leadTimeMs ?: 0,
             matchedBy = bestMatchedBy,
+            closestOrbIndex = orbRes?.closestIndex ?: -1,
+            maxVpr = maxVpr.takeIf { it.isFinite() },
+            maxVprIndex = vprIndex,
+            maxXFeat = maxXFeat.takeIf { it >= 0 },
+            maxXFeatIndex = xfeatIndex,
             hitRegion = orbRes?.takeIf { it.bestSequenceIndex == bestTpl?.sequenceIndex && it.bestLandmarkId == bestTpl.id }?.hitRegion
         )
     }

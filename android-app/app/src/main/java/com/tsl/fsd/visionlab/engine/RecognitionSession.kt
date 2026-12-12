@@ -41,6 +41,15 @@ internal class RecognitionSession {
     }
 
 
+    companion object {
+        fun eligible(pure: Boolean, fresh: Boolean, hasFence: Boolean, inside: Boolean,
+                     beacon: Boolean, inherit: Boolean): Boolean = when {
+            pure -> true
+            fresh && hasFence -> inside
+            else -> beacon || (!fresh && inherit)
+        }
+    }
+
     fun candidates(activeScenes: List<SceneRecord>, allPacksById: Map<String, OrbRoutePack>,
                    groups: List<BeaconGroup>, camera: CameraCalibration): List<ActiveCandidate> {
         return activeScenes.flatMap { scene ->

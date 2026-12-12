@@ -80,7 +80,12 @@ data class HybridMatchDetail(
     val triggerCommand: CommandType,
     val leadTimeMs: Int,
     val matchedBy: String,
-    val hitRegion: NormRegion? = null
+    val hitRegion: NormRegion? = null,
+    val closestOrbIndex: Int = -1,
+    val maxVpr: Double? = null,
+    val maxVprIndex: Int = -1,
+    val maxXFeat: Int? = null,
+    val maxXFeatIndex: Int = -1
 )
 
 /** 当前帧的命中依据快照，供取景画面框选展示。region 为空表示全局相似度命中，无局部框。 */
@@ -102,5 +107,6 @@ data class HybridEngineResult(
     val secondBestScore: Double,
     val ambiguousConflict: Boolean,
     val yoloDetections: List<YoloDetection>,
-    val latencyMs: Double
+    val latencyMs: Double,
+    val comparisons: List<HybridMatchDetail> = emptyList()
 )

@@ -68,7 +68,7 @@ internal fun RouteRecorder(
     var cameraAllowed by remember { mutableStateOf(granted(Manifest.permission.CAMERA)) }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraAllowed = it }
     var advanced by remember { mutableStateOf(false) }
-    var gps by remember { mutableStateOf(false) }
+    var gps by remember { mutableStateOf(true) }
     var wifi by remember { mutableStateOf(true) }
     var ble by remember { mutableStateOf(true) }
     var audio by remember { mutableStateOf(false) }

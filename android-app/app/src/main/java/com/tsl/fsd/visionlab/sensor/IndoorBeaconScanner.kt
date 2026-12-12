@@ -117,7 +117,9 @@ class IndoorBeaconScanner(context: Context) {
     private val bleCache = ConcurrentHashMap<String, ScannedSignal>()
     private var bleScanner: BluetoothLeScanner? = null
     private var scanLoopJob: Job? = null
-    private var bleScanning = false
+    @Volatile private var bleScanning = false
+    @Volatile private var useWifi = false
+    @Volatile private var useBle = false
 
     private val _snapshot = MutableStateFlow(IndoorScanSnapshot())
     val snapshot: StateFlow<IndoorScanSnapshot> = _snapshot.asStateFlow()
@@ -125,6 +127,7 @@ class IndoorBeaconScanner(context: Context) {
     private val bleCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!useBle) return
             val addr = result.device?.address?.uppercase() ?: return
             val hasConnectPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -150,9 +153,13 @@ class IndoorBeaconScanner(context: Context) {
         }
     }
 
-    fun start() {
-        if (scanLoopJob?.isActive == true) return
-        startBleScanIfPermitted()
+    @Synchronized
+    fun start(wifi: Boolean, ble: Boolean) {
+        stop()
+        if (!wifi && !ble) return
+        useWifi = wifi
+        useBle = ble
+        if (ble) startBleScanIfPermitted()
         scanLoopJob = scope.launch {
             while (isActive) {
                 refreshNow()
@@ -161,14 +168,16 @@ class IndoorBeaconScanner(context: Context) {
         }
     }
 
-    fun refreshNow() {
+    @Synchronized
+    private fun refreshNow() {
+        if (!useWifi && !useBle) return
         val now = System.currentTimeMillis()
         // 清理 20 秒未再收到广播的过期 BLE 信号
         bleCache.entries.removeIf { (_, sig) -> (now - sig.lastSeenMs) > BLE_TTL_MS }
-        if (!bleScanning) {
+        if (useBle && !bleScanning) {
             startBleScanIfPermitted()
         }
-        val wifiStatus = readWifiScanResults(now)
+        val wifiStatus = if (useWifi) readWifiScanResults(now) else "Wi-Fi 辅助已关闭"
         publishSnapshot(status = wifiStatus)
     }
 
@@ -255,13 +264,18 @@ class IndoorBeaconScanner(context: Context) {
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     fun stop() {
+        useWifi = false
+        useBle = false
         scanLoopJob?.cancel()
         scanLoopJob = null
         if (bleScanning) {
             runCatching { bleScanner?.stopScan(bleCallback) }
             bleScanning = false
         }
+        bleCache.clear()
+        _snapshot.value = IndoorScanSnapshot()
     }
 
     companion object {
